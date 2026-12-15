@@ -18,6 +18,9 @@ public partial class BattleHud : Control
 
     private readonly List<Button> _cardButtons = new();
     private Button? _endTurnButton;
+    private Button? _volDownButton;
+    private Button? _volUpButton;
+    private Button? _muteButton;
 
     private float _animTime;
     private string _noticeText = "準備開戰";
@@ -82,6 +85,10 @@ public partial class BattleHud : Control
             _endTurnButton = null;
         }
 
+        FreeButtonIfValid(ref _volDownButton);
+        FreeButtonIfValid(ref _volUpButton);
+        FreeButtonIfValid(ref _muteButton);
+
         if (_battleManager == null)
         {
             return;
@@ -118,6 +125,36 @@ public partial class BattleHud : Control
         ApplyTransparentButtonStyle(_endTurnButton);
         _endTurnButton.Pressed += () => _battleManager?.EndPlayerTurn();
         AddChild(_endTurnButton);
+
+        // Compact paper-style SFX volume & mute buttons
+        _volDownButton = CreateTransparentHudButton("VolDownButton", () => _battleManager?.Audio?.StepMasterVolume(-0.1f));
+        _volUpButton = CreateTransparentHudButton("VolUpButton", () => _battleManager?.Audio?.StepMasterVolume(0.1f));
+        _muteButton = CreateTransparentHudButton("MuteButton", () => _battleManager?.Audio?.ToggleMute());
+    }
+
+    private Button CreateTransparentHudButton(string name, System.Action onPressed)
+    {
+        var btn = new Button
+        {
+            Name = name,
+            FocusMode = FocusModeEnum.None,
+            MouseDefaultCursorShape = CursorShape.PointingHand,
+            Flat = true,
+            Text = string.Empty
+        };
+        ApplyTransparentButtonStyle(btn);
+        btn.Pressed += onPressed;
+        AddChild(btn);
+        return btn;
+    }
+
+    private static void FreeButtonIfValid(ref Button? btn)
+    {
+        if (btn != null && IsInstanceValid(btn))
+        {
+            btn.QueueFree();
+        }
+        btn = null;
     }
 
     private void LayoutInteractiveButtons()
@@ -146,6 +183,18 @@ public partial class BattleHud : Control
         {
             _endTurnButton.Position = new Vector2(view.X - 188.0f, view.Y - 148.0f);
             _endTurnButton.Size = new Vector2(148.0f, 132.0f);
+        }
+
+        if (_volDownButton != null && _volUpButton != null && _muteButton != null)
+        {
+            const float vx = 388.0f;
+            const float vy = 22.0f;
+            _muteButton.Position = new Vector2(vx, vy);
+            _muteButton.Size = new Vector2(88.0f, 28.0f);
+            _volDownButton.Position = new Vector2(vx + 94.0f, vy);
+            _volDownButton.Size = new Vector2(28.0f, 28.0f);
+            _volUpButton.Position = new Vector2(vx + 126.0f, vy);
+            _volUpButton.Size = new Vector2(28.0f, 28.0f);
         }
     }
 
@@ -198,6 +247,7 @@ public partial class BattleHud : Control
         }
 
         DrawTopPlayerStatus();
+        DrawTopAudioControls();
         DrawTopWindRuler(view);
         DrawTopEnemySummary(view);
         DrawNoticeRibbon(view);
@@ -252,6 +302,43 @@ public partial class BattleHud : Control
         }
 
         DrawLine(new Vector2(x, y + 66.0f), new Vector2(x + 340.0f, y + 66.0f), new Color(pencil.R, pencil.G, pencil.B, 0.45f), 1.2f, true);
+    }
+
+    private void DrawTopAudioControls()
+    {
+        if (_battleManager?.Audio == null || _muteButton == null || _volDownButton == null || _volUpButton == null)
+        {
+            return;
+        }
+
+        AudioManager audio = _battleManager.Audio;
+        Font? font = ThemeDB.FallbackFont;
+        Color ink = _config.InkBlackColor;
+        Color blue = _config.PenBlueColor;
+        Color red = _config.CorrectionRedColor;
+        Color pencil = _config.PencilGrayColor;
+
+        int pct = Mathf.RoundToInt(audio.MasterVolumeLinear * 100.0f);
+        bool muted = audio.IsMuted || pct <= 0;
+
+        DrawSketchMiniButton(_muteButton, muted ? "SFX 靜音" : $"SFX {pct}%", muted ? red : blue, ink, font);
+        DrawSketchMiniButton(_volDownButton, "-", ink, pencil, font);
+        DrawSketchMiniButton(_volUpButton, "+", ink, pencil, font);
+    }
+
+    private void DrawSketchMiniButton(Button btn, string label, Color textColor, Color borderColor, Font? font)
+    {
+        Rect2 rect = new Rect2(btn.Position, btn.Size);
+        if (btn.IsHovered())
+        {
+            DrawRect(rect, new Color(textColor.R, textColor.G, textColor.B, 0.12f), true);
+        }
+        DrawRect(rect, borderColor, false, 1.4f);
+
+        if (font != null)
+        {
+            DrawString(font, rect.Position + new Vector2(0.0f, 19.0f), label, HorizontalAlignment.Center, rect.Size.X, 12, textColor);
+        }
     }
 
     private void DrawTopWindRuler(Vector2 view)

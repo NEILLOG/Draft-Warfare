@@ -48,6 +48,8 @@ public partial class BattleManager : Node2D
 
     [Export] public GameConfig? Config { get; set; }
     [Export] public PackedScene? ProjectileScene { get; set; }
+    [Export] public PackedScene? ExplosionParticlesScene { get; set; }
+    [Export] public PackedScene? FloatingTextScene { get; set; }
     [Export] public Godot.Collections.Array<CardData> DeckCards { get; set; } = new();
     [Export] public int MaxApPerTurn { get; set; } = 3;
     [Export] public float PlayerSpawnX { get; set; } = 300.0f;
@@ -63,11 +65,15 @@ public partial class BattleManager : Node2D
 
     public PlayerTankController PlayerTank => _playerTank;
     public IReadOnlyList<EnemyTankAI> Enemies => _enemies;
+    public AudioManager? Audio => _audioManager;
 
     private DestructibleTerrain _terrain = null!;
     private PlayerTankController _playerTank = null!;
     private TrajectoryPreview _trajectoryPreview = null!;
     private Node2D _projectilesContainer = null!;
+    private Node2D _effectsContainer = null!;
+    private CameraRig? _cameraRig;
+    private AudioManager? _audioManager;
     private readonly List<EnemyTankAI> _enemies = new();
     private readonly Queue<EnemyTankAI> _enemyActionQueue = new();
 
@@ -83,6 +89,8 @@ public partial class BattleManager : Node2D
 
         Config ??= ResourceLoader.Load<GameConfig>("res://Resources/GameConfig.tres") ?? GameConfig.CreateDefault();
         ProjectileScene ??= ResourceLoader.Load<PackedScene>("res://Scenes/Entities/Projectile.tscn");
+        ExplosionParticlesScene ??= ResourceLoader.Load<PackedScene>("res://Scenes/Entities/ExplosionParticles.tscn");
+        FloatingTextScene ??= ResourceLoader.Load<PackedScene>("res://Scenes/UI/FloatingText.tscn");
 
         LoadDefaultDeckIfEmpty();
 
@@ -90,6 +98,9 @@ public partial class BattleManager : Node2D
         _playerTank = GetNode<PlayerTankController>("L4_Entities/PlayerTank");
         _trajectoryPreview = GetNode<TrajectoryPreview>("L4_TrajectoryPreview");
         _projectilesContainer = GetNode<Node2D>("L4_Projectiles");
+        _effectsContainer = GetNodeOrNull<Node2D>("L4_Effects") ?? _projectilesContainer;
+        _cameraRig = GetNodeOrNull<CameraRig>("CameraRig");
+        _audioManager = GetNodeOrNull<AudioManager>("AudioManager");
 
         _terrain.Config = Config;
         _playerTank.Config = Config;
@@ -101,22 +112,49 @@ public partial class BattleManager : Node2D
         {
             if (child is EnemyTankAI enemy)
             {
-                enemy.Config = Config;
-                enemy.EnemyShotFired += OnEnemyShotFired;
-                enemy.EnemyActionAborted += OnEnemyActionAborted;
-                enemy.FallDamageTaken += (dmg, dist) =>
-                    PublishNotice($"{enemy.UnitName} 墜落 {Mathf.RoundToInt(dist)}px（-{dmg} HP）");
-                enemy.TankDestroyed += OnAnyTankDestroyed;
-                _enemies.Add(enemy);
+                EnemyTankAI capturedEnemy = enemy;
+                capturedEnemy.Config = Config;
+                capturedEnemy.EnemyShotFired += OnEnemyShotFired;
+                capturedEnemy.EnemyActionAborted += OnEnemyActionAborted;
+                capturedEnemy.FallDamageTaken += (dmg, dist) => OnTankFallDamage(capturedEnemy, dmg, dist);
+                capturedEnemy.HealthChanged += (_, _, _, reason) =>
+                {
+                    if (reason == "ABYSS")
+                    {
+                        SpawnFloatingText(
+                            new Vector2(capturedEnemy.GlobalPosition.X, (Config?.TerrainHeight ?? 1080) - 120.0f),
+                            "✕ 墜出戰場!",
+                            FloatingTextStyle.AbyssKill);
+                        _cameraRig?.AddShake(12.0f, 0.28f);
+                        _audioManager?.PlayExplosion(50.0f, true);
+                    }
+                };
+                capturedEnemy.TankDestroyed += OnAnyTankDestroyed;
+                _enemies.Add(capturedEnemy);
             }
         }
 
         _playerTank.ShotFired += OnPlayerShotFired;
-        _playerTank.ShotCancelled += () => PublishNotice("已無損取消蓄力");
+        _playerTank.ShotCancelled += () =>
+        {
+            _audioManager?.PlayPaperStamp(isHeavyStamp: false);
+            PublishNotice("已無損取消蓄力");
+        };
         _playerTank.CancelSelectionRequested += OnPlayerCancelSelectionRequested;
         _playerTank.FireBlocked += PublishNotice;
-        _playerTank.FallDamageTaken += (dmg, dist) =>
-            PublishNotice($"SV-01 墜落 {Mathf.RoundToInt(dist)}px（-{dmg} HP）");
+        _playerTank.FallDamageTaken += (dmg, dist) => OnTankFallDamage(_playerTank, dmg, dist);
+        _playerTank.HealthChanged += (_, _, _, reason) =>
+        {
+            if (reason == "ABYSS")
+            {
+                SpawnFloatingText(
+                    new Vector2(_playerTank.GlobalPosition.X, (Config?.TerrainHeight ?? 1080) - 120.0f),
+                    "✕ 墜出戰場!",
+                    FloatingTextStyle.AbyssKill);
+                _cameraRig?.AddShake(14.0f, 0.30f);
+                _audioManager?.PlayExplosion(55.0f, true);
+            }
+        };
         _playerTank.TankDestroyed += OnAnyTankDestroyed;
 
         CardResolver.InitializeDeck(DeckCards);
@@ -149,6 +187,17 @@ public partial class BattleManager : Node2D
             child.QueueFree();
         }
 
+        if (_effectsContainer != _projectilesContainer)
+        {
+            foreach (Node child in _effectsContainer.GetChildren())
+            {
+                child.QueueFree();
+            }
+        }
+
+        _audioManager?.SetTreadMoving(false);
+        _cameraRig?.ResetCamera();
+
         foreach (EnemyTankAI enemy in _enemies)
         {
             enemy.CancelAction();
@@ -163,6 +212,7 @@ public partial class BattleManager : Node2D
         }
 
         TurnNumber = 0;
+        _audioManager?.PlayPaperStamp(isHeavyStamp: false);
         EmitSignal(SignalName.BattleRestarted);
         BeginPlayerTurn();
     }
@@ -193,6 +243,11 @@ public partial class BattleManager : Node2D
         if (executedCommand && card.SpecialEffect == CardSpecialEffect.Protractor)
         {
             _trajectoryPreview.ProtractorActive = true;
+            _audioManager?.PlayPaperStamp(isHeavyStamp: true);
+        }
+        else
+        {
+            _audioManager?.PlayPaperStamp(isHeavyStamp: false);
         }
 
         SyncPlayerControlsAndNotify();
@@ -231,6 +286,7 @@ public partial class BattleManager : Node2D
         }
 
         Phase = BattlePhase.EnemyTurn;
+        _audioManager?.PlayPaperStamp(isHeavyStamp: true);
         EmitTurnStateChanged();
         PublishNotice("敵方回合開始");
         AdvanceEnemyTurnQueue();
@@ -248,9 +304,16 @@ public partial class BattleManager : Node2D
             return;
         }
 
-        // Number keys 1..4 select/activate the 4 cards (Mac trackpad friendly)
+        // Number keys 1..4 select/activate the 4 cards (Mac trackpad friendly), M toggles mute
         if (@event is InputEventKey keyEvent && keyEvent.Pressed && !keyEvent.Echo)
         {
+            if (keyEvent.PhysicalKeycode == Key.M)
+            {
+                _audioManager?.ToggleMute();
+                GetViewport().SetInputAsHandled();
+                return;
+            }
+
             int cardIdx = keyEvent.PhysicalKeycode switch
             {
                 Key.Key1 => 0,
@@ -329,6 +392,8 @@ public partial class BattleManager : Node2D
             return;
         }
 
+        UpdateTreadAudioState();
+
         if (Phase == BattlePhase.PlayerTurn && !_playerTank.IsDead && _playerTank.CanFireNow)
         {
             CardData? loaded = CardResolver.LoadedAmmoCard;
@@ -385,6 +450,7 @@ public partial class BattleManager : Node2D
 
         if (CardResolver.ResetToDefaultWeapon())
         {
+            _audioManager?.PlayPaperStamp(isHeavyStamp: false);
             SyncPlayerControlsAndNotify();
             PublishNotice("已切回《車身主砲》（無損取消）");
         }
@@ -414,6 +480,9 @@ public partial class BattleManager : Node2D
         CurrentAp = ap;
         _returnToEnemyQueueAfterFlight = false;
         EnterProjectileInFlight();
+
+        _audioManager?.PlayCannonFire(chargeRatio);
+        _cameraRig?.AddShake(5.5f, 0.14f);
 
         SpawnProjectile(
             muzzlePos,
@@ -447,6 +516,9 @@ public partial class BattleManager : Node2D
 
         _returnToEnemyQueueAfterFlight = true;
         EnterProjectileInFlight();
+
+        _audioManager?.PlayCannonFire(0.6f);
+        _cameraRig?.AddShake(4.8f, 0.12f);
 
         SpawnProjectile(
             muzzlePos,
@@ -507,6 +579,28 @@ public partial class BattleManager : Node2D
         _projectilesContainer.AddChild(projectile);
         _activeProjectiles++;
 
+        projectile.Detonated += (impactPos, radius, directHit) =>
+        {
+            if (sessionSnapshot != _sessionVersion)
+            {
+                return;
+            }
+
+            bool isWhiteout = radius >= 75.0f;
+            SpawnExplosionParticles(impactPos, radius, accentColor ?? Config?.CorrectionRedColor ?? Colors.Red, isWhiteout);
+            _audioManager?.PlayExplosion(radius, directHit);
+
+            float shakeStrength = isWhiteout ? 20.0f : (directHit ? 14.0f : 9.5f);
+            float shakeDuration = isWhiteout ? 0.42f : 0.25f;
+            _cameraRig?.AddShake(shakeStrength, shakeDuration);
+
+            if (isWhiteout || directHit)
+            {
+                _cameraRig?.TriggerHitstop(0.04f);
+                _cameraRig?.AddZoomPunch(isWhiteout ? 0.032f : 0.018f);
+            }
+        };
+
         projectile.HitResolved += (target, dmg, isCrit, isHighArc, callout) =>
         {
             if (sessionSnapshot != _sessionVersion)
@@ -514,20 +608,34 @@ public partial class BattleManager : Node2D
                 return;
             }
 
+            Vector2 popupPos = target.GlobalPosition + new Vector2(0.0f, -54.0f);
             if (isCrit && isHighArc)
             {
+                SpawnFloatingText(popupPos, $"-{dmg}", FloatingTextStyle.PerfectHighArc, "100分! Q.E.D. 漂亮!");
+                _cameraRig?.TriggerHitstop(0.045f);
+                _cameraRig?.AddShake(18.0f, 0.36f);
+                _cameraRig?.AddZoomPunch(0.038f);
                 PublishNotice($"100分! Q.E.D. 高拋雙倍暴擊命中 {target.UnitName}（-{dmg} HP）！");
             }
             else if (isCrit)
             {
+                SpawnFloatingText(popupPos, $"-{dmg}", FloatingTextStyle.PerfectSolution, "100分! Q.E.D.");
+                _cameraRig?.TriggerHitstop(0.045f);
+                _cameraRig?.AddShake(15.0f, 0.30f);
+                _cameraRig?.AddZoomPunch(0.028f);
                 PublishNotice($"100分! Q.E.D. 完美解暴擊命中 {target.UnitName}（-{dmg} HP）！");
             }
             else if (isHighArc)
             {
+                SpawnFloatingText(popupPos, $"-{dmg}", FloatingTextStyle.HighArc, "漂亮! 高拋x2");
+                _cameraRig?.TriggerHitstop(0.04f);
+                _cameraRig?.AddShake(14.0f, 0.28f);
+                _cameraRig?.AddZoomPunch(0.024f);
                 PublishNotice($"漂亮! 高拋紅筆彈雙倍命中 {target.UnitName}（-{dmg} HP）！");
             }
             else
             {
+                SpawnFloatingText(popupPos, $"-{dmg}", FloatingTextStyle.NormalDamage);
                 PublishNotice($"命中 {target.UnitName}（-{dmg} HP）");
             }
         };
@@ -666,8 +774,66 @@ public partial class BattleManager : Node2D
 
         EmitTurnStateChanged();
         EmitSignal(SignalName.CardStateChanged);
+        _audioManager?.SetTreadMoving(false);
+        _audioManager?.PlayPaperStamp(isHeavyStamp: true);
         EmitSignal(SignalName.BattleFinished, playerWon, TurnNumber, _playerTank.CurrentHp, _playerTank.MaxHp);
         PublishNotice(playerWon ? "作戰通過！敵軍全滅！" : "戰車損毀！作戰失敗");
+    }
+
+    private void OnTankFallDamage(TankBase tank, int damage, float fallDistancePx)
+    {
+        Vector2 popupPos = tank.GlobalPosition + new Vector2(0.0f, -58.0f);
+        SpawnFloatingText(popupPos, $"-{damage}", FloatingTextStyle.FallDamage, $"↓ 墜落 {Mathf.RoundToInt(fallDistancePx)}px!");
+        _cameraRig?.AddShake(Mathf.Clamp(damage * 0.45f, 5.0f, 14.0f), 0.20f);
+        _audioManager?.PlayExplosion(25.0f, false);
+        PublishNotice($"{tank.UnitName} 墜落 {Mathf.RoundToInt(fallDistancePx)}px（-{damage} HP）");
+    }
+
+    private void SpawnExplosionParticles(Vector2 worldPos, float blastRadius, Color accentColor, bool isWhiteout)
+    {
+        if (ExplosionParticlesScene == null)
+        {
+            return;
+        }
+
+        ExplosionParticles burst = ExplosionParticlesScene.Instantiate<ExplosionParticles>();
+        _effectsContainer.AddChild(burst);
+        burst.PlayBurst(worldPos, blastRadius, accentColor, isWhiteout, Config);
+    }
+
+    private void SpawnFloatingText(Vector2 worldPos, string mainText, FloatingTextStyle style, string subBadge = "")
+    {
+        if (FloatingTextScene == null)
+        {
+            return;
+        }
+
+        FloatingText popup = FloatingTextScene.Instantiate<FloatingText>();
+        _effectsContainer.AddChild(popup);
+        popup.Initialize(worldPos, mainText, style, subBadge, Config);
+    }
+
+    private void UpdateTreadAudioState()
+    {
+        if (_audioManager == null)
+        {
+            return;
+        }
+
+        bool anyRolling = _playerTank.IsMovingHorizontally;
+        if (!anyRolling)
+        {
+            foreach (EnemyTankAI enemy in _enemies)
+            {
+                if (enemy.IsMovingHorizontally)
+                {
+                    anyRolling = true;
+                    break;
+                }
+            }
+        }
+
+        _audioManager.SetTreadMoving(anyRolling && Phase != BattlePhase.BattleEnded);
     }
 
     private bool AreAllLivingTanksSettled()

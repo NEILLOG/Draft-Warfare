@@ -1,0 +1,7 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Combat/ExplosionParticles.cs" id="1_explosion_particles"]
+
+[node name="ExplosionParticles" type="Node2D"]
+z_index = 25
+script = ExtResource("1_explosion_particles")

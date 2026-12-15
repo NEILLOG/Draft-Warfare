@@ -28,12 +28,14 @@ public partial class TankBase : CharacterBody2D
     [Export] public Vector2 TurretPivotOffset { get; set; } = new Vector2(0.0f, -10.0f);
     [Export] public float BarrelLength { get; set; } = 34.0f;
     [Export] public float BlastHitboxRadius { get; set; } = 24.0f;
+    [Export] public bool ShowInlineDamageTag { get; set; } = false;
 
     public int CurrentHp { get; protected set; }
     public bool IsDead => CurrentHp <= 0;
     public int FacingDirection { get; protected set; } = 1;
     public float ElevationDeg { get; protected set; } = 45.0f;
     public bool IsSettled => IsDead || (IsOnFloor() && Mathf.Abs(Velocity.Y) < 2.0f);
+    public bool IsMovingHorizontally => !IsDead && IsOnFloor() && Mathf.Abs(Velocity.X) > 12.0f;
 
     protected Color PrimaryInkColor { get; set; } = Color.FromHtml("#1D5B9E");
     protected Color CharcoalInkColor { get; set; } = Color.FromHtml("#1A1715");
@@ -377,7 +379,7 @@ public partial class TankBase : CharacterBody2D
                 13,
                 IsDead ? PencilGrayColor : teamColor);
 
-            if (_damageTagTimer > 0.0f && !string.IsNullOrEmpty(_lastDamageTag))
+            if (ShowInlineDamageTag && _damageTagTimer > 0.0f && !string.IsNullOrEmpty(_lastDamageTag))
             {
                 float floatOffset = (1.65f - _damageTagTimer) * 20.0f;
                 bool isSpecial = _lastDamageTag.Contains("Q.E.D.") || _lastDamageTag.Contains("漂亮");
