@@ -27,7 +27,7 @@ public partial class DestructibleTerrain : Node2D
     private byte[] _rgbaBuffer = Array.Empty<byte>();
     private Image _maskImage = null!;
     private ImageTexture? _maskTexture;
-    private BitMap _collisionBitMap = null!;
+    private Bitmap _collisionBitMap = null!;
 
     private bool _textureDirty;
     private bool _collisionDirty;
@@ -51,7 +51,7 @@ public partial class DestructibleTerrain : Node2D
     public void ResetTerrain()
     {
         _rgbaBuffer = new byte[_width * _height * 4];
-        _collisionBitMap = new BitMap();
+        _collisionBitMap = new Bitmap();
         _collisionBitMap.Create(new Vector2I(_bitmapWidth, _bitmapHeight));
 
         GenerateDefaultHighlandsAndValleyMask();
