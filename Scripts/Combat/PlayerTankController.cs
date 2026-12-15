@@ -376,58 +376,84 @@ public partial class PlayerTankController : TankBase
         }
 
         Vector2 pivot = TurretPivotOffset;
-        const float radius = 58.0f;
-        Color arcColor = new Color(PrimaryInkColor.R, PrimaryInkColor.G, PrimaryInkColor.B, 0.72f);
+        const float radius = 62.0f;
+        Color arcColor = new Color(PrimaryInkColor.R, PrimaryInkColor.G, PrimaryInkColor.B, 0.74f);
+        Color wedgeFill = new Color(PrimaryInkColor.R, PrimaryInkColor.G, PrimaryInkColor.B, 0.07f);
+        Font? font = ThemeDB.FallbackFont;
 
-        // Draw sector arc strictly across [ElevationMinDeg, ElevationMaxDeg] on the facing side
+        // Horizontal 0-degree drafting baseline so the arc immediately reads as a protractor
+        DrawLine(pivot, pivot + new Vector2(FacingDirection * (radius + 6.0f), 0.0f), new Color(PencilGrayColor.R, PencilGrayColor.G, PencilGrayColor.B, 0.38f), 1.2f, true);
+
+        // Build sector fan & rim strictly across [ElevationMinDeg, ElevationMaxDeg]
         const int arcSegments = 20;
         Vector2[] arcPoints = new Vector2[arcSegments + 1];
+        Vector2[] fanPoints = new Vector2[arcSegments + 2];
+        fanPoints[0] = pivot;
         for (int i = 0; i <= arcSegments; i++)
         {
             float t = i / (float)arcSegments;
             float deg = Mathf.Lerp(ElevationMinDeg, ElevationMaxDeg, t);
             Vector2 dir = BallisticMath.ComputeFireDirection(deg, FacingDirection);
-            arcPoints[i] = pivot + dir * radius;
+            Vector2 pt = pivot + dir * radius;
+            arcPoints[i] = pt;
+            fanPoints[i + 1] = pt;
         }
 
-        DrawPolyline(arcPoints, arcColor, 1.8f, true);
+        DrawColoredPolygon(fanPoints, wedgeFill);
+        DrawLine(pivot, arcPoints[0], new Color(arcColor.R, arcColor.G, arcColor.B, 0.35f), 1.1f, true);
+        DrawLine(pivot, arcPoints[arcSegments], new Color(arcColor.R, arcColor.G, arcColor.B, 0.35f), 1.1f, true);
+        DrawPolyline(arcPoints, arcColor, 2.0f, true);
 
         // Tick marks every 10 degrees along the protractor rim
         for (float deg = ElevationMinDeg; deg <= ElevationMaxDeg + 0.01f; deg += 10.0f)
         {
             Vector2 dir = BallisticMath.ComputeFireDirection(deg, FacingDirection);
-            float innerR = Mathf.IsEqualApprox(deg % 20.0f, 0.0f) ? radius - 7.0f : radius - 4.5f;
+            float innerR = Mathf.IsEqualApprox(deg % 20.0f, 0.0f) ? radius - 7.5f : radius - 4.5f;
             DrawLine(pivot + dir * innerR, pivot + dir * (radius + 2.0f), arcColor, 1.4f, true);
         }
 
-        // High-arc threshold subtle red marker (55 deg)
+        // Explicit 20° and 70° boundary labels
+        if (font != null)
+        {
+            Vector2 minPos = pivot + BallisticMath.ComputeFireDirection(ElevationMinDeg, FacingDirection) * (radius + 10.0f);
+            Vector2 maxPos = pivot + BallisticMath.ComputeFireDirection(ElevationMaxDeg, FacingDirection) * (radius + 10.0f);
+            float xOff = FacingDirection >= 0 ? 2.0f : -26.0f;
+            DrawString(font, minPos + new Vector2(xOff, 4.0f), $"{Mathf.RoundToInt(ElevationMinDeg)}°", HorizontalAlignment.Left, -1.0f, 10, PencilGrayColor);
+            DrawString(font, maxPos + new Vector2(xOff, 0.0f), $"{Mathf.RoundToInt(ElevationMaxDeg)}°", HorizontalAlignment.Left, -1.0f, 10, PencilGrayColor);
+        }
+
+        // High-arc threshold marker (55° 高拋線)
         if (Config.HighArcThresholdDeg >= ElevationMinDeg && Config.HighArcThresholdDeg <= ElevationMaxDeg)
         {
             Vector2 highDir = BallisticMath.ComputeFireDirection(Config.HighArcThresholdDeg, FacingDirection);
-            DrawLine(pivot + highDir * (radius - 6.0f), pivot + highDir * (radius + 4.0f), CorrectionRedColor, 1.8f, true);
+            DrawLine(pivot + highDir * (radius - 8.0f), pivot + highDir * (radius + 5.0f), CorrectionRedColor, 2.0f, true);
+            if (font != null && Mathf.Abs(ElevationDeg - Config.HighArcThresholdDeg) > 6.0f)
+            {
+                Vector2 hLabelPos = pivot + highDir * (radius + 12.0f) + new Vector2(FacingDirection >= 0 ? 2.0f : -44.0f, 3.0f);
+                DrawString(font, hLabelPos, "55°高拋", HorizontalAlignment.Left, -1.0f, 10, CorrectionRedColor);
+            }
         }
 
         // 2B Pencil Notch for previous shot elevation
         if (HasLastShot && LastShotFacing == FacingDirection)
         {
             Vector2 lastDir = BallisticMath.ComputeFireDirection(LastShotAngleDeg, FacingDirection);
-            Vector2 notchInner = pivot + lastDir * (radius - 9.0f);
-            Vector2 notchOuter = pivot + lastDir * (radius + 9.0f);
-            DrawLine(notchInner, notchOuter, PencilGrayColor, 2.4f, true);
-            DrawCircle(pivot + lastDir * (radius + 10.5f), 2.8f, PencilGrayColor);
+            Vector2 notchInner = pivot + lastDir * (radius - 10.0f);
+            Vector2 notchOuter = pivot + lastDir * (radius + 10.0f);
+            DrawLine(notchInner, notchOuter, PencilGrayColor, 2.5f, true);
+            DrawCircle(pivot + lastDir * (radius + 11.5f), 3.0f, PencilGrayColor);
         }
 
         // Current angle pointer + degree label
         Vector2 curDir = GetFireDirection();
         bool isHighArc = ElevationDeg >= Config.HighArcThresholdDeg;
         Color activeAngleColor = isHighArc ? CorrectionRedColor : PrimaryInkColor;
-        DrawLine(pivot + curDir * (BarrelLength + 2.0f), pivot + curDir * (radius + 5.0f), activeAngleColor, 1.6f, true);
+        DrawLine(pivot + curDir * (BarrelLength + 2.0f), pivot + curDir * (radius + 6.0f), activeAngleColor, 1.8f, true);
 
-        Font? font = ThemeDB.FallbackFont;
         if (font != null)
         {
-            Vector2 labelPos = pivot + curDir * (radius + 16.0f) + new Vector2(FacingDirection >= 0 ? 0.0f : -32.0f, 4.0f);
-            DrawString(font, labelPos, $"{Mathf.RoundToInt(ElevationDeg)}°", HorizontalAlignment.Left, -1.0f, 13, activeAngleColor);
+            Vector2 labelPos = pivot + curDir * (radius + 17.0f) + new Vector2(FacingDirection >= 0 ? 2.0f : -34.0f, 4.0f);
+            DrawString(font, labelPos, $"{Mathf.RoundToInt(ElevationDeg)}°", HorizontalAlignment.Left, -1.0f, 14, activeAngleColor);
         }
     }
 
@@ -438,9 +464,9 @@ public partial class PlayerTankController : TankBase
             return;
         }
 
-        const float barWidth = 92.0f;
-        const float barHeight = 8.0f;
-        var origin = new Vector2(-barWidth * 0.5f, 24.0f);
+        const float barWidth = 104.0f;
+        const float barHeight = 9.0f;
+        var origin = new Vector2(-barWidth * 0.5f, 25.0f);
 
         // Transparent paper gauge outline (no opaque black box)
         DrawRect(new Rect2(origin, new Vector2(barWidth, barHeight)), new Color(CharcoalInkColor.R, CharcoalInkColor.G, CharcoalInkColor.B, 0.08f), true);
@@ -456,30 +482,40 @@ public partial class PlayerTankController : TankBase
         // Hand-inked border
         DrawRect(new Rect2(origin, new Vector2(barWidth, barHeight)), CharcoalInkColor, false, 1.6f);
 
-        // 2B Pencil Notch for previous shot power
+        Font? font = ThemeDB.FallbackFont;
+
+        // 2B Pencil Notch for previous shot power + clear percentage readout
         if (HasLastShot)
         {
             float notchX = origin.X + barWidth * LastShotPowerRatio;
-            DrawLine(new Vector2(notchX, origin.Y - 4.0f), new Vector2(notchX, origin.Y + barHeight + 4.0f), PencilGrayColor, 2.4f, true);
+            DrawLine(new Vector2(notchX, origin.Y - 4.0f), new Vector2(notchX, origin.Y + barHeight + 4.0f), PencilGrayColor, 2.5f, true);
             Vector2[] tri =
             {
                 new(notchX, origin.Y - 3.0f),
-                new(notchX - 3.5f, origin.Y - 8.0f),
-                new(notchX + 3.5f, origin.Y - 8.0f)
+                new(notchX - 3.5f, origin.Y - 8.5f),
+                new(notchX + 3.5f, origin.Y - 8.5f)
             };
             DrawColoredPolygon(tri, PencilGrayColor);
+
+            if (font != null && !IsCharging)
+            {
+                string lastText = $"上次 {Mathf.RoundToInt(LastShotAngleDeg)}° / {Mathf.RoundToInt(LastShotPowerRatio * 100.0f)}%";
+                DrawString(font, new Vector2(origin.X - 18.0f, origin.Y + barHeight + 15.0f), lastText, HorizontalAlignment.Center, barWidth + 36.0f, 11, PencilGrayColor);
+            }
         }
 
-        Font? font = ThemeDB.FallbackFont;
         if (font != null && IsCharging)
         {
             int pct = Mathf.RoundToInt(ChargeRatio * 100.0f);
+            string liveText = HasLastShot
+                ? $"{pct}%（上次 {Mathf.RoundToInt(LastShotPowerRatio * 100.0f)}%）"
+                : $"{pct}%";
             DrawString(
                 font,
-                new Vector2(origin.X, origin.Y + barHeight + 14.0f),
-                $"{pct}%",
+                new Vector2(origin.X - 28.0f, origin.Y + barHeight + 16.0f),
+                liveText,
                 HorizontalAlignment.Center,
-                barWidth,
+                barWidth + 56.0f,
                 12,
                 _chargeDirection == 0 ? CorrectionRedColor : PrimaryInkColor);
         }

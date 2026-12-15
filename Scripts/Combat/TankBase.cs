@@ -28,6 +28,8 @@ public partial class TankBase : CharacterBody2D
     [Export] public Vector2 TurretPivotOffset { get; set; } = new Vector2(0.0f, -10.0f);
     [Export] public float BarrelLength { get; set; } = 34.0f;
     [Export] public float BlastHitboxRadius { get; set; } = 24.0f;
+    [Export] public float MaxStepUpPx { get; set; } = 16.0f;
+    [Export] public float ClimbAngleMaxDeg { get; set; } = 72.0f;
     [Export] public bool ShowInlineDamageTag { get; set; } = false;
 
     public int CurrentHp { get; protected set; }
@@ -177,10 +179,13 @@ public partial class TankBase : CharacterBody2D
             return;
         }
 
+        Vector2 posBefore = GlobalPosition;
+        bool groundedBefore = IsOnFloor();
+
         Vector2 vel = Velocity;
         vel.X = GetDesiredHorizontalVelocity(dt);
 
-        if (IsOnFloor())
+        if (groundedBefore)
         {
             // Light downward stickiness keeps floor contact clean over uneven craters
             // while immediately allowing free-fall if the ground underneath disappears.
@@ -193,6 +198,18 @@ public partial class TankBase : CharacterBody2D
 
         Velocity = vel;
         MoveAndSlide();
+
+        // Crater-rim step-up assist: climbs small craters & jagged lips (<= MaxStepUpPx)
+        // while still letting deep sheer pits (>= 90px Whiteout Bomb craters) trap tanks.
+        if (groundedBefore && Mathf.Abs(vel.X) > 5.0f && MaxStepUpPx > 0.0f)
+        {
+            float expectedDx = Mathf.Abs(vel.X * dt);
+            float actualDx = Mathf.Abs(GlobalPosition.X - posBefore.X);
+            if (IsOnWall() || actualDx < expectedDx * 0.35f)
+            {
+                TryStepUpCraterLip(Mathf.Sign(vel.X), expectedDx);
+            }
+        }
 
         // Keep tank inside horizontal battlefield margins
         float minX = 44.0f;
@@ -254,12 +271,40 @@ public partial class TankBase : CharacterBody2D
         _wasOnFloor = onFloorNow;
     }
 
+    private void TryStepUpCraterLip(float dirX, float expectedDx)
+    {
+        float probeForward = Mathf.Max(3.5f, expectedDx * 0.72f);
+
+        for (float stepH = 4.0f; stepH <= MaxStepUpPx; stepH += 3.0f)
+        {
+            // 1. Ensure lifting up by stepH does not hit an overhang/ceiling
+            if (TestMove(GlobalTransform, new Vector2(0.0f, -stepH)))
+            {
+                break;
+            }
+
+            // 2. Ensure moving forward over the crater lip at raised height is clear
+            Transform2D raised = GlobalTransform;
+            raised.Origin += new Vector2(0.0f, -stepH);
+            if (!TestMove(raised, new Vector2(dirX * probeForward, 0.0f)))
+            {
+                // Smoothly climb up & forward, then settle treads snugly onto the rim
+                GlobalPosition += new Vector2(dirX * probeForward, -stepH);
+                MoveAndCollide(new Vector2(0.0f, stepH + 1.0f));
+                Velocity = new Vector2(Velocity.X * 0.72f, 0.0f);
+                _wasOnFloor = true;
+                _airbornePeakY = GlobalPosition.Y;
+                return;
+            }
+        }
+    }
+
     private void ConfigurePhysicsBody()
     {
         MotionMode = MotionModeEnum.Grounded;
         UpDirection = Vector2.Up;
-        FloorMaxAngle = Mathf.DegToRad(58.0f);
-        FloorSnapLength = 12.0f;
+        FloorMaxAngle = Mathf.DegToRad(ClimbAngleMaxDeg);
+        FloorSnapLength = 16.0f;
         FloorConstantSpeed = true;
         FloorBlockOnWall = false;
         SafeMargin = 0.5f;
@@ -281,8 +326,8 @@ public partial class TankBase : CharacterBody2D
         {
             existing.Shape = new CapsuleShape2D
             {
-                Radius = 14.0f,
-                Height = 48.0f
+                Radius = 13.0f,
+                Height = 40.0f
             };
         }
 

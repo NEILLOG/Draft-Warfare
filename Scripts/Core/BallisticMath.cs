@@ -19,17 +19,20 @@ public static class BallisticMath
             IReadOnlyList<Vector2> points,
             bool hasApex,
             Vector2 apexPosition,
+            int apexPointIndex,
             bool hitObstacle)
         {
             Points = points;
             HasApex = hasApex;
             ApexPosition = apexPosition;
+            ApexPointIndex = apexPointIndex;
             HitObstacle = hitObstacle;
         }
 
         public IReadOnlyList<Vector2> Points { get; }
         public bool HasApex { get; }
         public Vector2 ApexPosition { get; }
+        public int ApexPointIndex { get; }
         public bool HitObstacle { get; }
     }
 
@@ -107,6 +110,7 @@ public static class BallisticMath
         int subStepsPerDot = Mathf.Max(1, Mathf.RoundToInt(ghostStepDelta / FixedPhysicsDelta));
         bool hasApex = false;
         Vector2 apexPos = startPos;
+        int apexPointIndex = -1;
         bool hitObstacle = false;
         int totalSubSteps = 0;
 
@@ -122,6 +126,7 @@ public static class BallisticMath
                 {
                     hasApex = true;
                     apexPos = pos;
+                    apexPointIndex = dot;
                 }
 
                 // Skip obstacle check on the first 2 ticks right out of the barrel
@@ -129,13 +134,13 @@ public static class BallisticMath
                 {
                     points.Add(pos);
                     hitObstacle = true;
-                    return new TrajectorySimulationResult(points, hasApex, apexPos, hitObstacle);
+                    return new TrajectorySimulationResult(points, hasApex, apexPos, apexPointIndex, hitObstacle);
                 }
             }
 
             points.Add(pos);
         }
 
-        return new TrajectorySimulationResult(points, hasApex, apexPos, hitObstacle);
+        return new TrajectorySimulationResult(points, hasApex, apexPos, apexPointIndex, hitObstacle);
     }
 }

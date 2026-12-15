@@ -16,8 +16,8 @@ public partial class GameConfig : Resource
     [Export] public float MinLaunchSpeed { get; set; } = 200.0f;
     [Export] public float MaxLaunchSpeed { get; set; } = 1200.0f;
     [Export] public float IdlePreviewChargeRatio { get; set; } = 0.5f;
-    [Export] public float ChargeDuration { get; set; } = 1.2f;
-    [Export] public float ChargePeakHold { get; set; } = 0.25f;
+    [Export] public float ChargeDuration { get; set; } = 2.0f;
+    [Export] public float ChargePeakHold { get; set; } = 0.35f;
 
     [ExportGroup("Trajectory Preview")]
     [Export] public int GhostStepsDefault { get; set; } = 12;

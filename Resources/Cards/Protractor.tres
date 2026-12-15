@@ -6,8 +6,8 @@
 script = ExtResource("1_card_data")
 CardId = "protractor"
 DisplayName = "半圓量角器"
-ShortTag = "精算 1/回合"
-Description = "38步+Vertex｜下墜 1.5x"
+ShortTag = "過峰 1.5x"
+Description = "長預測線+最高點｜紅線下墜1.5x"
 Kind = 1
 ApCost = 0
 BaseDamage = 0

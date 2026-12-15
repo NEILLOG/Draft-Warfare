@@ -4,8 +4,8 @@
 [ext_resource type="Resource" path="res://Resources/GameConfig.tres" id="2_game_config"]
 
 [sub_resource type="CapsuleShape2D" id="CapsuleShape2D_tank"]
-radius = 14.0
-height = 48.0
+radius = 13.0
+height = 40.0
 
 [node name="PlayerTank" type="CharacterBody2D"]
 collision_layer = 2

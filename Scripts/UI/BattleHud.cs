@@ -302,6 +302,25 @@ public partial class BattleHud : Control
         }
 
         DrawLine(new Vector2(x, y + 66.0f), new Vector2(x + 340.0f, y + 66.0f), new Color(pencil.R, pencil.G, pencil.B, 0.45f), 1.2f, true);
+
+        // Last-shot calibration readout (angle & power) + live aim/charge comparison
+        if (font != null)
+        {
+            string lastStr = player.HasLastShot
+                ? $"上次發射：{Mathf.RoundToInt(player.LastShotAngleDeg)}°  /  力道 {Mathf.RoundToInt(player.LastShotPowerRatio * 100.0f)}%"
+                : "上次發射：尚未開火";
+            string liveStr = player.IsCharging
+                ? $"目前：{Mathf.RoundToInt(player.ElevationDeg)}°  /  蓄力 {Mathf.RoundToInt(player.ChargeRatio * 100.0f)}%"
+                : $"目前仰角：{Mathf.RoundToInt(player.ElevationDeg)}°";
+
+            DrawString(font, new Vector2(x, y + 86.0f), lastStr, HorizontalAlignment.Left, -1.0f, 14, pencil);
+            DrawString(font, new Vector2(x + 218.0f, y + 86.0f), liveStr, HorizontalAlignment.Left, -1.0f, 14, player.ElevationDeg >= _config.HighArcThresholdDeg ? red : blue);
+
+            if (_battleManager.CardResolver.ProtractorActiveThisTurn && _battleManager.Phase == BattlePhase.PlayerTurn)
+            {
+                DrawString(font, new Vector2(x, y + 106.0f), "▲ 量角器啟用中：砲彈越過最高點（紅線下墜段）命中敵軍觸發 1.5x 暴擊！", HorizontalAlignment.Left, -1.0f, 13, red);
+            }
+        }
     }
 
     private void DrawTopAudioControls()
