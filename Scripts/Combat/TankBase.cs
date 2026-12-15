@@ -1,0 +1,393 @@
+using DraftWarfare.Core;
+using Godot;
+
+namespace DraftWarfare.Combat;
+
+public partial class TankBase : CharacterBody2D
+{
+    public const string TanksGroupName = "tanks";
+
+    [Signal]
+    public delegate void HealthChangedEventHandler(int currentHp, int maxHp, int delta, string reason);
+
+    [Signal]
+    public delegate void FallDamageTakenEventHandler(int damage, float fallDistancePx);
+
+    [Signal]
+    public delegate void TankDestroyedEventHandler(TankBase tank);
+
+    [Export] public GameConfig? Config { get; set; }
+    [Export] public string UnitName { get; set; } = "SV-01";
+    [Export] public int MaxHp { get; set; } = 100;
+    [Export] public float MoveSpeed { get; set; } = 140.0f;
+    [Export] public float ElevationMinDeg { get; set; } = 20.0f;
+    [Export] public float ElevationMaxDeg { get; set; } = 70.0f;
+    [Export] public float InitialElevationDeg { get; set; } = 45.0f;
+    [Export] public int InitialFacingDirection { get; set; } = 1;
+    [Export] public bool IsPlayerTeam { get; set; } = true;
+    [Export] public Vector2 TurretPivotOffset { get; set; } = new Vector2(0.0f, -10.0f);
+    [Export] public float BarrelLength { get; set; } = 34.0f;
+    [Export] public float BlastHitboxRadius { get; set; } = 24.0f;
+
+    public int CurrentHp { get; protected set; }
+    public bool IsDead => CurrentHp <= 0;
+    public int FacingDirection { get; protected set; } = 1;
+    public float ElevationDeg { get; protected set; } = 45.0f;
+    public bool IsSettled => IsDead || (IsOnFloor() && Mathf.Abs(Velocity.Y) < 2.0f);
+
+    protected Color PrimaryInkColor { get; set; } = Color.FromHtml("#1D5B9E");
+    protected Color CharcoalInkColor { get; set; } = Color.FromHtml("#1A1715");
+    protected Color CorrectionRedColor { get; set; } = Color.FromHtml("#C83228");
+    protected Color PencilGrayColor { get; set; } = Color.FromHtml("#7A7874");
+
+    private bool _hasLandedOnce;
+    private bool _wasOnFloor;
+    private float _airbornePeakY;
+    private float _hitFlashTimer;
+    private string _lastDamageTag = string.Empty;
+    private float _damageTagTimer;
+
+    public override void _Ready()
+    {
+        Config ??= GameConfig.CreateDefault();
+        CharcoalInkColor = Config.InkBlackColor;
+        CorrectionRedColor = Config.CorrectionRedColor;
+        PencilGrayColor = Config.PencilGrayColor;
+        PrimaryInkColor = IsPlayerTeam ? Config.PenBlueColor : Config.CorrectionRedColor;
+
+        AddToGroup(TanksGroupName);
+        ConfigurePhysicsBody();
+        EnsureHorizontalCapsuleCollision();
+
+        ResetTankState();
+    }
+
+    public virtual void ResetTankState()
+    {
+        CurrentHp = MaxHp;
+        FacingDirection = InitialFacingDirection >= 0 ? 1 : -1;
+        ElevationDeg = Mathf.Clamp(InitialElevationDeg, ElevationMinDeg, ElevationMaxDeg);
+        Velocity = Vector2.Zero;
+        _hasLandedOnce = false;
+        _wasOnFloor = false;
+        _airbornePeakY = GlobalPosition.Y;
+        _hitFlashTimer = 0.0f;
+        _damageTagTimer = 0.0f;
+        _lastDamageTag = string.Empty;
+        Visible = true;
+        SetCollisionLayerValue(IsPlayerTeam ? 2 : 3, true);
+        QueueRedraw();
+    }
+
+    public Vector2 GetFireDirection()
+    {
+        return BallisticMath.ComputeFireDirection(ElevationDeg, FacingDirection);
+    }
+
+    public Vector2 GetMuzzleGlobalPosition()
+    {
+        return GlobalPosition + TurretPivotOffset + GetFireDirection() * BarrelLength;
+    }
+
+    public Vector2 GetHitboxCenterGlobal()
+    {
+        return GlobalPosition + new Vector2(0.0f, -4.0f);
+    }
+
+    public void SetElevationDeg(float degrees)
+    {
+        float clamped = Mathf.Clamp(degrees, ElevationMinDeg, ElevationMaxDeg);
+        if (!Mathf.IsEqualApprox(clamped, ElevationDeg))
+        {
+            ElevationDeg = clamped;
+            QueueRedraw();
+        }
+    }
+
+    public void SetFacingDirection(int sign)
+    {
+        int normalized = sign >= 0 ? 1 : -1;
+        if (normalized != FacingDirection)
+        {
+            FacingDirection = normalized;
+            QueueRedraw();
+        }
+    }
+
+    public virtual void TakeDamage(int amount, string reason = "HIT")
+    {
+        if (IsDead || amount <= 0)
+        {
+            return;
+        }
+
+        int prevHp = CurrentHp;
+        CurrentHp = Mathf.Max(0, CurrentHp - amount);
+        int actualDelta = CurrentHp - prevHp;
+
+        _hitFlashTimer = 0.22f;
+        _lastDamageTag = reason == "FALL" ? $"-{amount} FALL!" :
+                         reason == "ABYSS" ? "OUT!" : $"-{amount}";
+        _damageTagTimer = 1.15f;
+
+        EmitSignal(SignalName.HealthChanged, CurrentHp, MaxHp, actualDelta, reason);
+        QueueRedraw();
+
+        if (CurrentHp <= 0)
+        {
+            OnTankDestroyed();
+        }
+    }
+
+    protected virtual void OnTankDestroyed()
+    {
+        Velocity = Vector2.Zero;
+        SetCollisionLayerValue(2, false);
+        SetCollisionLayerValue(3, false);
+        EmitSignal(SignalName.TankDestroyed, this);
+        QueueRedraw();
+    }
+
+    protected virtual float GetDesiredHorizontalVelocity(float dt)
+    {
+        return 0.0f;
+    }
+
+    public override void _PhysicsProcess(double delta)
+    {
+        float dt = (float)delta;
+
+        if (_hitFlashTimer > 0.0f)
+        {
+            _hitFlashTimer = Mathf.Max(0.0f, _hitFlashTimer - dt);
+            QueueRedraw();
+        }
+
+        if (_damageTagTimer > 0.0f)
+        {
+            _damageTagTimer = Mathf.Max(0.0f, _damageTagTimer - dt);
+            QueueRedraw();
+        }
+
+        if (IsDead || Config == null)
+        {
+            return;
+        }
+
+        Vector2 vel = Velocity;
+        vel.X = GetDesiredHorizontalVelocity(dt);
+
+        if (IsOnFloor())
+        {
+            // Light downward stickiness keeps floor contact clean over uneven craters
+            // while immediately allowing free-fall if the ground underneath disappears.
+            vel.Y = Mathf.Max(vel.Y, 24.0f);
+        }
+        else
+        {
+            vel.Y += Config.Gravity * dt;
+        }
+
+        Velocity = vel;
+        MoveAndSlide();
+
+        // Keep tank inside horizontal battlefield margins
+        float minX = 44.0f;
+        float maxX = Config.TerrainWidth - 44.0f;
+        if (GlobalPosition.X < minX || GlobalPosition.X > maxX)
+        {
+            GlobalPosition = new Vector2(Mathf.Clamp(GlobalPosition.X, minX, maxX), GlobalPosition.Y);
+        }
+
+        UpdateFallDamageTracking();
+    }
+
+    private void UpdateFallDamageTracking()
+    {
+        if (Config == null || IsDead)
+        {
+            return;
+        }
+
+        if (GlobalPosition.Y > Config.KillFloorY)
+        {
+            TakeDamage(CurrentHp, "ABYSS");
+            return;
+        }
+
+        bool onFloorNow = IsOnFloor();
+
+        if (onFloorNow)
+        {
+            if (!_hasLandedOnce)
+            {
+                _hasLandedOnce = true;
+            }
+            else if (!_wasOnFloor)
+            {
+                float fallDistance = GlobalPosition.Y - _airbornePeakY;
+                int fallDamage = Config.CalculateFallDamage(fallDistance);
+                if (fallDamage > 0)
+                {
+                    TakeDamage(fallDamage, "FALL");
+                    EmitSignal(SignalName.FallDamageTaken, fallDamage, fallDistance);
+                }
+            }
+
+            _airbornePeakY = GlobalPosition.Y;
+        }
+        else
+        {
+            if (_wasOnFloor)
+            {
+                _airbornePeakY = GlobalPosition.Y;
+            }
+            else
+            {
+                _airbornePeakY = Mathf.Min(_airbornePeakY, GlobalPosition.Y);
+            }
+        }
+
+        _wasOnFloor = onFloorNow;
+    }
+
+    private void ConfigurePhysicsBody()
+    {
+        MotionMode = MotionModeEnum.Grounded;
+        UpDirection = Vector2.Up;
+        FloorMaxAngle = Mathf.DegToRad(58.0f);
+        FloorSnapLength = 12.0f;
+        FloorConstantSpeed = true;
+        FloorBlockOnWall = false;
+        SafeMargin = 0.5f;
+
+        CollisionLayer = IsPlayerTeam ? 2u : 4u; // Layer 2: Player, Layer 3: Enemy
+        CollisionMask = 1u;                      // Layer 1: Terrain
+    }
+
+    private void EnsureHorizontalCapsuleCollision()
+    {
+        CollisionShape2D? existing = GetNodeOrNull<CollisionShape2D>("CollisionShape");
+        if (existing == null)
+        {
+            existing = new CollisionShape2D { Name = "CollisionShape" };
+            AddChild(existing);
+        }
+
+        if (existing.Shape is not CapsuleShape2D)
+        {
+            existing.Shape = new CapsuleShape2D
+            {
+                Radius = 14.0f,
+                Height = 48.0f
+            };
+        }
+
+        // Rotate 90 degrees so the capsule lies horizontally, gliding over rough crater edges
+        existing.Rotation = Mathf.Pi * 0.5f;
+        existing.Position = Vector2.Zero;
+    }
+
+    public override void _Draw()
+    {
+        Color tint = _hitFlashTimer > 0.0f ? CorrectionRedColor : PrimaryInkColor;
+        Color fillWash = new Color(tint.R, tint.G, tint.B, IsDead ? 0.14f : 0.28f);
+        Color stroke = IsDead ? PencilGrayColor : CharcoalInkColor;
+
+        // 1. Cannon Barrel (drawn behind turret dome)
+        Vector2 pivot = TurretPivotOffset;
+        Vector2 fireDir = GetFireDirection();
+        Vector2 barrelEnd = pivot + fireDir * BarrelLength;
+        DrawLine(pivot, barrelEnd, stroke, 7.5f, true);
+        DrawLine(pivot, barrelEnd, tint, 4.0f, true);
+
+        // Muzzle ring
+        Vector2 perp = new Vector2(-fireDir.Y, fireDir.X) * 4.5f;
+        DrawLine(barrelEnd - perp, barrelEnd + perp, stroke, 3.0f, true);
+
+        // 2. Stubby Turret Dome (SV-01 Chubby Tiger silhouette)
+        var turretRect = new Rect2(-13.0f, -20.0f, 26.0f, 14.0f);
+        DrawRect(turretRect, fillWash, true);
+        DrawRect(turretRect, stroke, false, 2.5f);
+
+        // Turret hatch accent
+        DrawLine(new Vector2(-6.0f, -20.0f), new Vector2(6.0f, -20.0f), tint, 3.0f, true);
+
+        // 3. Tank Hull Body
+        Vector2[] hull =
+        {
+            new(-23.0f, 4.0f),
+            new(-19.0f, -7.0f),
+            new(19.0f, -7.0f),
+            new(24.0f, 4.0f)
+        };
+        DrawColoredPolygon(hull, fillWash);
+        DrawPolyline(new[] { hull[0], hull[1], hull[2], hull[3], hull[0] }, stroke, 2.6f, true);
+
+        // Facing arrow chevron on hull
+        float fx = FacingDirection * 7.0f;
+        DrawLine(new Vector2(fx - FacingDirection * 4.0f, -4.0f), new Vector2(fx, -1.5f), tint, 2.2f, true);
+        DrawLine(new Vector2(fx - FacingDirection * 4.0f, 1.0f), new Vector2(fx, -1.5f), tint, 2.2f, true);
+
+        // 4. Rounded Treads & Road Wheels (matching horizontal capsule footprint)
+        var treadRect = new Rect2(-22.0f, 3.0f, 44.0f, 11.0f);
+        DrawRect(treadRect, new Color(stroke.R, stroke.G, stroke.B, 0.12f), true);
+        DrawRect(treadRect, stroke, false, 2.5f);
+
+        float[] wheelXs = { -15.0f, -5.0f, 5.0f, 15.0f };
+        foreach (float wx in wheelXs)
+        {
+            DrawCircle(new Vector2(wx, 8.5f), 3.6f, fillWash);
+            DrawArc(new Vector2(wx, 8.5f), 3.6f, 0.0f, Mathf.Tau, 12, stroke, 1.8f, true);
+        }
+
+        // 5. Destroyed cross-out scribble (teacher red-pen X)
+        if (IsDead)
+        {
+            DrawLine(new Vector2(-22.0f, -20.0f), new Vector2(22.0f, 14.0f), CorrectionRedColor, 3.2f, true);
+            DrawLine(new Vector2(22.0f, -20.0f), new Vector2(-22.0f, 14.0f), CorrectionRedColor, 3.2f, true);
+        }
+
+        // 6. Lightweight Paper-Transparent HP Readout above unit (zero opaque black boxes)
+        DrawOverheadHpReadout(tint, stroke);
+    }
+
+    private void DrawOverheadHpReadout(Color teamColor, Color inkColor)
+    {
+        const float barWidth = 48.0f;
+        const float barHeight = 5.0f;
+        var barOrigin = new Vector2(-barWidth * 0.5f, -34.0f);
+        float hpRatio = MaxHp > 0 ? Mathf.Clamp((float)CurrentHp / MaxHp, 0.0f, 1.0f) : 0.0f;
+
+        // Outline + ink fill (transparent paper background)
+        DrawRect(new Rect2(barOrigin, new Vector2(barWidth * hpRatio, barHeight)), teamColor, true);
+        DrawRect(new Rect2(barOrigin, new Vector2(barWidth, barHeight)), inkColor, false, 1.4f);
+
+        Font? font = ThemeDB.FallbackFont;
+        if (font != null)
+        {
+            string hpLabel = $"{CurrentHp}/{MaxHp}";
+            DrawString(
+                font,
+                new Vector2(-barWidth * 0.5f, -39.0f),
+                hpLabel,
+                HorizontalAlignment.Center,
+                barWidth,
+                13,
+                IsDead ? PencilGrayColor : teamColor);
+
+            if (_damageTagTimer > 0.0f && !string.IsNullOrEmpty(_lastDamageTag))
+            {
+                float floatOffset = (1.15f - _damageTagTimer) * 26.0f;
+                DrawString(
+                    font,
+                    new Vector2(-40.0f, -54.0f - floatOffset),
+                    _lastDamageTag,
+                    HorizontalAlignment.Center,
+                    80.0f,
+                    16,
+                    CorrectionRedColor);
+            }
+        }
+    }
+}

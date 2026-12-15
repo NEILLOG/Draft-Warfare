@@ -1,0 +1,8 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Combat/Projectile.cs" id="1_projectile"]
+[ext_resource type="Resource" path="res://Resources/GameConfig.tres" id="2_game_config"]
+
+[node name="Projectile" type="Node2D"]
+script = ExtResource("1_projectile")
+Config = ExtResource("2_game_config")

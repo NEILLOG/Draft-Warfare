@@ -1,0 +1,40 @@
+[gd_resource type="Resource" script_class="GameConfig" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Core/GameConfig.cs" id="1_game_config"]
+
+[resource]
+script = ExtResource("1_game_config")
+Gravity = 680.0
+WindMin = -5.0
+WindMax = 5.0
+WindStep = 0.5
+WindAccelFactor = 30.0
+MinLaunchSpeed = 200.0
+MaxLaunchSpeed = 1200.0
+IdlePreviewChargeRatio = 0.5
+ChargeDuration = 1.2
+ChargePeakHold = 0.25
+GhostStepsDefault = 12
+GhostStepsProtractor = 38
+GhostStepDelta = 0.05
+PlayerMaxHp = 100
+PlayerMoveSpeed = 140.0
+PlayerTurnMoveLimitPx = 240.0
+PlayerElevationMinDeg = 20.0
+PlayerElevationMaxDeg = 70.0
+AimKeyboardSpeedDegPerSec = 50.0
+MainCannonDamage = 20
+MainCannonBlastRadius = 35.0
+HighArcThresholdDeg = 55.0
+HighArcAirTimeThresholdSec = 1.6
+PerfectSolutionCritMultiplier = 1.5
+FallDamageThresholdPx = 60.0
+FallDamagePerPx = 0.25
+KillFloorY = 1140.0
+TerrainWidth = 1920
+TerrainHeight = 1080
+PaperBackgroundColor = Color(0.968627, 0.952941, 0.909804, 1)
+InkBlackColor = Color(0.101961, 0.0901961, 0.0823529, 1)
+PenBlueColor = Color(0.113725, 0.356863, 0.619608, 1)
+CorrectionRedColor = Color(0.784314, 0.196078, 0.156863, 1)
+PencilGrayColor = Color(0.478431, 0.470588, 0.454902, 1)
