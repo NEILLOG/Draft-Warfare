@@ -1,0 +1,479 @@
+using DraftWarfare.Core;
+using DraftWarfare.Terrain;
+using Godot;
+
+namespace DraftWarfare.Combat;
+
+public enum EnemyArchetype
+{
+    HeavyTurret = 0,
+    LightRover = 1
+}
+
+/// <summary>
+/// Enemy tank controller supporting Heavy Turret (stationary) and Light Rover (reposition 40~80px).
+/// Uses shared BallisticMath.Step for inverse-ballistic trial-shot solving with ±10% power error.
+/// </summary>
+public partial class EnemyTankAI : TankBase
+{
+    [Signal]
+    public delegate void EnemyShotFiredEventHandler(
+        EnemyTankAI shooter,
+        Vector2 muzzlePos,
+        Vector2 launchVelocity,
+        float elevationDeg,
+        int damage,
+        float blastRadius);
+
+    [Signal]
+    public delegate void EnemyActionAbortedEventHandler(EnemyTankAI shooter);
+
+    [Export] public EnemyArchetype Archetype { get; set; } = EnemyArchetype.HeavyTurret;
+    [Export] public int AttackDamage { get; set; } = 15;
+    [Export] public float AttackBlastRadius { get; set; } = 32.0f;
+    [Export] public float SpeedErrorFraction { get; set; } = 0.10f;
+    [Export] public bool CanRepositionBeforeFire { get; set; } = false;
+    [Export] public float MinRepositionDistancePx { get; set; } = 40.0f;
+    [Export] public float MaxRepositionDistancePx { get; set; } = 80.0f;
+
+    private enum ActionState
+    {
+        Idle,
+        PreMovePause,
+        Repositioning,
+        Aiming
+    }
+
+    private ActionState _state = ActionState.Idle;
+    private TankBase? _target;
+    private DestructibleTerrain? _terrain;
+    private float _currentWind;
+
+    private float _stateTimer;
+    private int _moveDir;
+    private float _moveRemainingPx;
+    private float _moveElapsedSec;
+
+    private float _aimStartDeg;
+    private float _aimTargetDeg;
+    private float _plannedLaunchSpeed;
+    private float _aimDurationSec = 0.45f;
+
+    public bool IsActing => _state != ActionState.Idle;
+
+    public override void _Ready()
+    {
+        IsPlayerTeam = false;
+        base._Ready();
+    }
+
+    public override void ResetTankState()
+    {
+        base.ResetTankState();
+        CancelAction();
+    }
+
+    public void CancelAction()
+    {
+        _state = ActionState.Idle;
+        _target = null;
+        _terrain = null;
+        _stateTimer = 0.0f;
+        _moveRemainingPx = 0.0f;
+        _moveElapsedSec = 0.0f;
+        QueueRedraw();
+    }
+
+    public void BeginTurnAction(TankBase target, DestructibleTerrain terrain, float currentWind)
+    {
+        if (IsDead || target.IsDead)
+        {
+            EmitSignal(SignalName.EnemyActionAborted, this);
+            return;
+        }
+
+        _target = target;
+        _terrain = terrain;
+        _currentWind = currentWind;
+        _state = ActionState.PreMovePause;
+        _stateTimer = 0.35f;
+
+        // Turn to face the player immediately as a telegraph
+        SetFacingDirection(target.GlobalPosition.X >= GlobalPosition.X ? 1 : -1);
+        QueueRedraw();
+    }
+
+    protected override float GetDesiredHorizontalVelocity(float dt)
+    {
+        if (_state != ActionState.Repositioning || IsDead)
+        {
+            return 0.0f;
+        }
+
+        float step = MoveSpeed * dt;
+        _moveRemainingPx -= step;
+        _moveElapsedSec += dt;
+
+        // Avoid walking off steep cliff drop-offs into the abyss
+        if (_terrain != null && Config != null)
+        {
+            float probeX = GlobalPosition.X + _moveDir * 24.0f;
+            float groundAheadY = _terrain.GetSurfaceY(probeX, Mathf.Max(0.0f, GlobalPosition.Y - 40.0f));
+            if (groundAheadY - GlobalPosition.Y > 90.0f || probeX < 70.0f || probeX > Config.TerrainWidth - 70.0f)
+            {
+                _moveRemainingPx = 0.0f;
+                return 0.0f;
+            }
+        }
+
+        return _moveDir * MoveSpeed;
+    }
+
+    public override void _PhysicsProcess(double delta)
+    {
+        float dt = (float)delta;
+        base._PhysicsProcess(delta);
+
+        if (_state == ActionState.Idle)
+        {
+            return;
+        }
+
+        if (IsDead || _target == null || _target.IsDead || _terrain == null || Config == null)
+        {
+            CancelAction();
+            EmitSignal(SignalName.EnemyActionAborted, this);
+            return;
+        }
+
+        switch (_state)
+        {
+            case ActionState.PreMovePause:
+                _stateTimer -= dt;
+                if (_stateTimer <= 0.0f)
+                {
+                    if (CanRepositionBeforeFire && MoveSpeed > 1.0f)
+                    {
+                        StartReposition();
+                    }
+                    else
+                    {
+                        BeginAimingSolution();
+                    }
+                }
+                break;
+
+            case ActionState.Repositioning:
+                if (_moveRemainingPx <= 0.0f || _moveElapsedSec >= 1.15f)
+                {
+                    BeginAimingSolution();
+                }
+                break;
+
+            case ActionState.Aiming:
+                _stateTimer += dt;
+                float t = Mathf.Clamp(_stateTimer / _aimDurationSec, 0.0f, 1.0f);
+                float eased = t * t * (3.0f - 2.0f * t);
+                SetElevationDeg(Mathf.Lerp(_aimStartDeg, _aimTargetDeg, eased));
+
+                if (t >= 1.0f)
+                {
+                    ExecuteFire();
+                }
+                break;
+        }
+    }
+
+    private void StartReposition()
+    {
+        _state = ActionState.Repositioning;
+        _moveRemainingPx = (float)GD.RandRange(MinRepositionDistancePx, MaxRepositionDistancePx);
+        _moveElapsedSec = 0.0f;
+
+        // Pick random left/right direction, flipping if that side is near a ledge/border
+        int preferredDir = GD.Randf() < 0.5f ? -1 : 1;
+        if (!IsDirectionSafe(preferredDir) && IsDirectionSafe(-preferredDir))
+        {
+            preferredDir = -preferredDir;
+        }
+
+        _moveDir = preferredDir;
+        SetFacingDirection(_moveDir);
+        QueueRedraw();
+    }
+
+    private bool IsDirectionSafe(int dir)
+    {
+        if (_terrain == null || Config == null)
+        {
+            return true;
+        }
+
+        float probeX = GlobalPosition.X + dir * MaxRepositionDistancePx;
+        if (probeX < 80.0f || probeX > Config.TerrainWidth - 80.0f)
+        {
+            return false;
+        }
+
+        float groundY = _terrain.GetSurfaceY(probeX, Mathf.Max(0.0f, GlobalPosition.Y - 40.0f));
+        return groundY - GlobalPosition.Y < 80.0f;
+    }
+
+    private void BeginAimingSolution()
+    {
+        if (_target == null || _terrain == null || Config == null)
+        {
+            CancelAction();
+            EmitSignal(SignalName.EnemyActionAborted, this);
+            return;
+        }
+
+        int facing = _target.GlobalPosition.X >= GlobalPosition.X ? 1 : -1;
+        SetFacingDirection(facing);
+
+        (float solvedAngle, float solvedSpeed) = SolveInverseBallisticShot(
+            _target.GetHitboxCenterGlobal(),
+            facing,
+            _currentWind,
+            _terrain,
+            Config);
+
+        // Apply ±10% power error so enemy is threatening but not a perfect laser aimbot
+        float errorMultiplier = (float)GD.RandRange(1.0 - SpeedErrorFraction, 1.0 + SpeedErrorFraction);
+        _plannedLaunchSpeed = Mathf.Clamp(solvedSpeed * errorMultiplier, Config.MinLaunchSpeed, Config.MaxLaunchSpeed);
+        _aimStartDeg = ElevationDeg;
+        _aimTargetDeg = Mathf.Clamp(solvedAngle, ElevationMinDeg, ElevationMaxDeg);
+        _stateTimer = 0.0f;
+        _state = ActionState.Aiming;
+        QueueRedraw();
+    }
+
+    private void ExecuteFire()
+    {
+        if (Config == null)
+        {
+            CancelAction();
+            return;
+        }
+
+        SetElevationDeg(_aimTargetDeg);
+        Vector2 muzzlePos = GetMuzzleGlobalPosition();
+        Vector2 launchVel = BallisticMath.ComputeLaunchVelocity(ElevationDeg, FacingDirection, _plannedLaunchSpeed);
+        float firedAngle = ElevationDeg;
+
+        _state = ActionState.Idle;
+        QueueRedraw();
+
+        EmitSignal(
+            SignalName.EnemyShotFired,
+            this,
+            muzzlePos,
+            launchVel,
+            firedAngle,
+            AttackDamage,
+            AttackBlastRadius);
+    }
+
+    /// <summary>
+    /// Searches candidate elevation angles and speeds using the exact shared BallisticMath.Step
+    /// to find a clean parabolic arc under current wind & terrain obstacles.
+    /// </summary>
+    private (float AngleDeg, float Speed) SolveInverseBallisticShot(
+        Vector2 targetPos,
+        int facing,
+        float wind,
+        DestructibleTerrain terrain,
+        GameConfig config)
+    {
+        float[] candidateAngles = { 32.0f, 40.0f, 48.0f, 56.0f, 64.0f, 70.0f };
+        float bestScore = float.MaxValue;
+        float bestAngle = 48.0f;
+        float bestSpeed = 750.0f;
+
+        // Coarse search across angles & speeds
+        foreach (float angle in candidateAngles)
+        {
+            float clampedAngle = Mathf.Clamp(angle, ElevationMinDeg, ElevationMaxDeg);
+            Vector2 muzzle = GlobalPosition + TurretPivotOffset +
+                BallisticMath.ComputeFireDirection(clampedAngle, facing) * BarrelLength;
+
+            for (int s = 0; s <= 18; s++)
+            {
+                float speed = Mathf.Lerp(config.MinLaunchSpeed + 60.0f, config.MaxLaunchSpeed, s / 18.0f);
+                float score = EvaluateTrialShot(muzzle, clampedAngle, facing, speed, targetPos, wind, terrain, config);
+                if (score < bestScore)
+                {
+                    bestScore = score;
+                    bestAngle = clampedAngle;
+                    bestSpeed = speed;
+                }
+            }
+        }
+
+        // Local fine refinement around best speed (±75 px/s in 12 steps)
+        Vector2 bestMuzzle = GlobalPosition + TurretPivotOffset +
+            BallisticMath.ComputeFireDirection(bestAngle, facing) * BarrelLength;
+        float minRefine = Mathf.Max(config.MinLaunchSpeed, bestSpeed - 75.0f);
+        float maxRefine = Mathf.Min(config.MaxLaunchSpeed, bestSpeed + 75.0f);
+
+        for (int i = 0; i <= 12; i++)
+        {
+            float speed = Mathf.Lerp(minRefine, maxRefine, i / 12.0f);
+            float score = EvaluateTrialShot(bestMuzzle, bestAngle, facing, speed, targetPos, wind, terrain, config);
+            if (score < bestScore)
+            {
+                bestScore = score;
+                bestSpeed = speed;
+            }
+        }
+
+        return (bestAngle, bestSpeed);
+    }
+
+    private static float EvaluateTrialShot(
+        Vector2 muzzlePos,
+        float angleDeg,
+        int facing,
+        float launchSpeed,
+        Vector2 targetPos,
+        float wind,
+        DestructibleTerrain terrain,
+        GameConfig config)
+    {
+        Vector2 pos = muzzlePos;
+        Vector2 vel = BallisticMath.ComputeLaunchVelocity(angleDeg, facing, launchSpeed);
+
+        float closestDist = float.MaxValue;
+        const int maxTicks = 270; // 4.5 seconds at 60 Hz
+
+        for (int tick = 1; tick <= maxTicks; tick++)
+        {
+            BallisticMath.Step(
+                ref pos,
+                ref vel,
+                wind,
+                config.Gravity,
+                1.0f,
+                1.0f,
+                BallisticMath.FixedPhysicsDelta,
+                config.WindAccelFactor);
+
+            float distToTarget = pos.DistanceTo(targetPos);
+            if (distToTarget < closestDist)
+            {
+                closestDist = distToTarget;
+                if (closestDist < 16.0f)
+                {
+                    return closestDist;
+                }
+            }
+
+            // Stop when hitting terrain (after clearing own barrel)
+            if (tick > 4 && terrain.IsSolidAt(pos))
+            {
+                // Penalize hitting a hill early far away from target
+                return Mathf.Min(closestDist, distToTarget) + (distToTarget > 90.0f ? 120.0f : 0.0f);
+            }
+
+            if (pos.Y > config.KillFloorY + 100.0f || pos.X < -200.0f || pos.X > config.TerrainWidth + 200.0f)
+            {
+                break;
+            }
+        }
+
+        return closestDist;
+    }
+
+    public override void _Draw()
+    {
+        if (Archetype == EnemyArchetype.HeavyTurret)
+        {
+            DrawHeavyTurretVisual();
+        }
+        else
+        {
+            base._Draw();
+            DrawLightRoverAccents();
+        }
+
+        // Red telegraph indicator while enemy is taking its turn
+        if (IsActing && !IsDead)
+        {
+            Font? font = ThemeDB.FallbackFont;
+            if (font != null)
+            {
+                DrawString(
+                    font,
+                    new Vector2(-42.0f, -58.0f),
+                    _state == ActionState.Repositioning ? "移動中..." : "瞄準中!",
+                    HorizontalAlignment.Center,
+                    84.0f,
+                    14,
+                    CorrectionRedColor);
+            }
+        }
+    }
+
+    private void DrawHeavyTurretVisual()
+    {
+        // Reuse base HP bar & damage callouts by drawing distinct fortified bunker body
+        Color tint = CorrectionRedColor;
+        Color fillWash = new Color(tint.R, tint.G, tint.B, IsDead ? 0.14f : 0.28f);
+        Color stroke = IsDead ? PencilGrayColor : CharcoalInkColor;
+
+        // Thick heavy artillery barrel
+        Vector2 pivot = TurretPivotOffset;
+        Vector2 fireDir = GetFireDirection();
+        Vector2 barrelEnd = pivot + fireDir * (BarrelLength + 4.0f);
+        DrawLine(pivot, barrelEnd, stroke, 9.5f, true);
+        DrawLine(pivot, barrelEnd, tint, 5.2f, true);
+
+        // Reinforced cupola dome
+        DrawArc(pivot, 16.0f, Mathf.Pi, Mathf.Tau, 18, stroke, 2.8f, true);
+        DrawCircle(pivot, 14.5f, fillWash);
+
+        // Heavy bunker baseplate anchored firmly to ground
+        Vector2[] bunker =
+        {
+            new(-26.0f, 13.0f),
+            new(-22.0f, -4.0f),
+            new(22.0f, -4.0f),
+            new(26.0f, 13.0f)
+        };
+        DrawColoredPolygon(bunker, fillWash);
+        DrawPolyline(new[] { bunker[0], bunker[1], bunker[2], bunker[3], bunker[0] }, stroke, 2.8f, true);
+
+        // Crosshatch armor ribs
+        DrawLine(new Vector2(-12.0f, -4.0f), new Vector2(-15.0f, 13.0f), stroke, 1.8f, true);
+        DrawLine(new Vector2(12.0f, -4.0f), new Vector2(15.0f, 13.0f), stroke, 1.8f, true);
+        DrawLine(new Vector2(-24.0f, 13.0f), new Vector2(24.0f, 13.0f), stroke, 3.2f, true);
+
+        if (IsDead)
+        {
+            DrawLine(new Vector2(-24.0f, -22.0f), new Vector2(24.0f, 14.0f), CorrectionRedColor, 3.4f, true);
+            DrawLine(new Vector2(24.0f, -22.0f), new Vector2(-24.0f, 14.0f), CorrectionRedColor, 3.4f, true);
+        }
+
+        DrawOverheadHpReadout(tint, stroke);
+    }
+
+    private void DrawLightRoverAccents()
+    {
+        if (IsDead)
+        {
+            return;
+        }
+
+        // Small scout antenna & pennant on Light Rover to differentiate visually from Heavy Turret
+        Vector2 antennaBase = new Vector2(-FacingDirection * 12.0f, -18.0f);
+        Vector2 antennaTip = antennaBase + new Vector2(-FacingDirection * 4.0f, -14.0f);
+        DrawLine(antennaBase, antennaTip, CharcoalInkColor, 1.6f, true);
+        Vector2[] flag =
+        {
+            antennaTip,
+            antennaTip + new Vector2(-FacingDirection * 10.0f, 3.0f),
+            antennaTip + new Vector2(0.0f, 6.0f)
+        };
+        DrawColoredPolygon(flag, CorrectionRedColor);
+    }
+}

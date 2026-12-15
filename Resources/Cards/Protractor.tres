@@ -1,0 +1,20 @@
+[gd_resource type="Resource" script_class="CardData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Cards/CardData.cs" id="1_card_data"]
+
+[resource]
+script = ExtResource("1_card_data")
+CardId = "protractor"
+DisplayName = "半圓量角器"
+ShortTag = "精算 1/回合"
+Description = "38步+Vertex｜下墜 1.5x"
+Kind = 1
+ApCost = 0
+BaseDamage = 0
+BlastRadius = 0.0
+WindScale = 1.0
+GravityScale = 1.0
+MaxUsesPerTurn = 1
+SpecialEffect = 1
+IsDefaultWeapon = false
+AccentColor = Color(0.784314, 0.196078, 0.156863, 1)

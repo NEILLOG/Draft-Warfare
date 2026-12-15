@@ -20,8 +20,16 @@ public partial class PlayerTankController : TankBase
     [Signal]
     public delegate void ShotCancelledEventHandler();
 
+    [Signal]
+    public delegate void CancelSelectionRequestedEventHandler();
+
+    [Signal]
+    public delegate void FireBlockedEventHandler(string reason);
+
     [Export] public bool ControlsEnabled { get; set; } = true;
     [Export] public bool MouseClickFireEnabled { get; set; } = true;
+    [Export] public bool CanFireNow { get; set; } = true;
+    [Export] public float TurnMoveLimitPx { get; set; } = 240.0f;
 
     public bool IsCharging { get; private set; }
     public float ChargeRatio { get; private set; }
@@ -29,6 +37,7 @@ public partial class PlayerTankController : TankBase
     public float LastShotAngleDeg { get; private set; }
     public float LastShotPowerRatio { get; private set; }
     public int LastShotFacing { get; private set; } = 1;
+    public float RemainingTurnMovePx { get; private set; } = 240.0f;
 
     public float PreviewChargeRatio =>
         IsCharging ? ChargeRatio : (Config?.IdlePreviewChargeRatio ?? 0.5f);
@@ -54,16 +63,24 @@ public partial class PlayerTankController : TankBase
         {
             MaxHp = Config.PlayerMaxHp;
             MoveSpeed = Config.PlayerMoveSpeed;
+            TurnMoveLimitPx = Config.PlayerTurnMoveLimitPx;
             ElevationMinDeg = Config.PlayerElevationMinDeg;
             ElevationMaxDeg = Config.PlayerElevationMaxDeg;
             ResetTankState();
         }
     }
 
+    public void ResetTurnMoveBudget()
+    {
+        RemainingTurnMovePx = TurnMoveLimitPx;
+        QueueRedraw();
+    }
+
     public override void ResetTankState()
     {
         base.ResetTankState();
         CancelChargeInternal(emitSignal: false);
+        RemainingTurnMovePx = TurnMoveLimitPx;
         HasLastShot = false;
         LastShotAngleDeg = ElevationDeg;
         LastShotPowerRatio = 0.0f;
@@ -87,13 +104,18 @@ public partial class PlayerTankController : TankBase
         }
 
         // Lossless cancel (Right Mouse Button or Esc — Cross-Platform Rule #3)
+        // If charging: cancel charge; if idle: return loaded ammo card to Main Cannon (Plan A)
         if (@event.IsActionPressed("cancel_action"))
         {
             if (IsCharging)
             {
                 CancelChargeInternal(emitSignal: true);
-                GetViewport().SetInputAsHandled();
             }
+            else
+            {
+                EmitSignal(SignalName.CancelSelectionRequested);
+            }
+            GetViewport().SetInputAsHandled();
             return;
         }
 
@@ -102,6 +124,13 @@ public partial class PlayerTankController : TankBase
         {
             if (!IsCharging)
             {
+                if (!CanFireNow)
+                {
+                    EmitSignal(SignalName.FireBlocked, "AP 不足，請點擊「結束回合」");
+                    GetViewport().SetInputAsHandled();
+                    return;
+                }
+
                 BeginCharge(ChargeTriggerSource.KeyboardSpace);
                 GetViewport().SetInputAsHandled();
             }
@@ -128,6 +157,13 @@ public partial class PlayerTankController : TankBase
 
             if (mouseBtn.Pressed && !IsCharging)
             {
+                if (!CanFireNow)
+                {
+                    EmitSignal(SignalName.FireBlocked, "AP 不足，請點擊「結束回合」");
+                    GetViewport().SetInputAsHandled();
+                    return;
+                }
+
                 AimTowardWorldPoint(GetGlobalMousePosition());
                 BeginCharge(ChargeTriggerSource.MouseLeft);
                 GetViewport().SetInputAsHandled();
@@ -164,6 +200,18 @@ public partial class PlayerTankController : TankBase
         }
 
         SetFacingDirection(moveAxis > 0.0f ? 1 : -1);
+
+        if (TurnMoveLimitPx > 0.0f)
+        {
+            if (RemainingTurnMovePx <= 0.01f)
+            {
+                return 0.0f;
+            }
+
+            float stepDist = Mathf.Abs(moveAxis * MoveSpeed * dt);
+            RemainingTurnMovePx = Mathf.Max(0.0f, RemainingTurnMovePx - stepDist);
+        }
+
         return moveAxis * MoveSpeed;
     }
 

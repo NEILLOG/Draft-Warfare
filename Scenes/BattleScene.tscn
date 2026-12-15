@@ -1,14 +1,17 @@
-[gd_scene load_steps=13 format=3]
+[gd_scene load_steps=15 format=3]
 
-[ext_resource type="Script" path="res://Scripts/Core/BattleSceneController.cs" id="1_battle_ctrl"]
+[ext_resource type="Script" path="res://Scripts/Core/BattleManager.cs" id="1_battle_manager"]
 [ext_resource type="Resource" path="res://Resources/GameConfig.tres" id="2_game_config"]
 [ext_resource type="PackedScene" path="res://Scenes/Entities/Projectile.tscn" id="3_projectile_scene"]
 [ext_resource type="Shader" path="res://Shaders/grid_paper_bg.gdshader" id="4_grid_shader"]
 [ext_resource type="Script" path="res://Scripts/Terrain/DestructibleTerrain.cs" id="5_terrain_script"]
 [ext_resource type="Shader" path="res://Shaders/watercolor_terrain.gdshader" id="6_watercolor_shader"]
 [ext_resource type="PackedScene" path="res://Scenes/Entities/PlayerTank.tscn" id="7_player_tank"]
-[ext_resource type="Script" path="res://Scripts/Combat/TankBase.cs" id="8_tank_base"]
-[ext_resource type="Script" path="res://Scripts/Combat/TrajectoryPreview.cs" id="9_trajectory_preview"]
+[ext_resource type="PackedScene" path="res://Scenes/Entities/EnemyTurret.tscn" id="8_enemy_turret"]
+[ext_resource type="PackedScene" path="res://Scenes/Entities/EnemyRover.tscn" id="9_enemy_rover"]
+[ext_resource type="Script" path="res://Scripts/Combat/TrajectoryPreview.cs" id="10_trajectory_preview"]
+[ext_resource type="PackedScene" path="res://Scenes/UI/BattleHud.tscn" id="11_battle_hud"]
+[ext_resource type="PackedScene" path="res://Scenes/UI/ResultOverlay.tscn" id="12_result_overlay"]
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_grid_bg"]
 shader = ExtResource("4_grid_shader")
@@ -31,18 +34,15 @@ shader_parameter/outline_width = 3.5
 shader_parameter/wet_edge_width = 11.0
 shader_parameter/topsoil_depth = 22.0
 
-[sub_resource type="CapsuleShape2D" id="CapsuleShape2D_dummy"]
-radius = 14.0
-height = 48.0
-
 [node name="BattleScene" type="Node2D"]
-script = ExtResource("1_battle_ctrl")
+script = ExtResource("1_battle_manager")
 Config = ExtResource("2_game_config")
 ProjectileScene = ExtResource("3_projectile_scene")
-CurrentWind = 1.5
+MaxApPerTurn = 3
+PlayerSpawnX = 300.0
+TurretSpawnX = 1560.0
+RoverSpawnX = 1240.0
 DebugDigRadius = 45.0
-PlayerSpawnX = 320.0
-TargetSpawnX = 1520.0
 
 [node name="L0_PaperBackground" type="ColorRect" parent="."]
 z_index = -20
@@ -69,66 +69,30 @@ collision_mask = 0
 
 [node name="L4_TrajectoryPreview" type="Node2D" parent="."]
 z_index = 15
-script = ExtResource("9_trajectory_preview")
+script = ExtResource("10_trajectory_preview")
 Config = ExtResource("2_game_config")
 
 [node name="L4_Entities" type="Node2D" parent="."]
 z_index = 10
 
 [node name="PlayerTank" parent="L4_Entities" instance=ExtResource("7_player_tank")]
-position = Vector2(320, 510)
+position = Vector2(300, 510)
 
-[node name="TargetDummy" type="CharacterBody2D" parent="L4_Entities"]
-position = Vector2(1520, 500)
-collision_layer = 4
-collision_mask = 1
-script = ExtResource("8_tank_base")
-Config = ExtResource("2_game_config")
-UnitName = "Target Turret"
-MaxHp = 70
-MoveSpeed = 0.0
-InitialElevationDeg = 45.0
-InitialFacingDirection = -1
-IsPlayerTeam = false
+[node name="EnemyTurret" parent="L4_Entities" instance=ExtResource("8_enemy_turret")]
+position = Vector2(1560, 500)
 
-[node name="CollisionShape" type="CollisionShape2D" parent="L4_Entities/TargetDummy"]
-rotation = 1.5708
-shape = SubResource("CapsuleShape2D_dummy")
+[node name="EnemyRover" parent="L4_Entities" instance=ExtResource("9_enemy_rover")]
+position = Vector2(1240, 650)
 
 [node name="L4_Projectiles" type="Node2D" parent="."]
 z_index = 20
 
 [node name="HUD_Layer" type="CanvasLayer" parent="."]
+layer = 10
 
-[node name="PaperStatusBar" type="Control" parent="HUD_Layer"]
-layout_mode = 3
-anchors_preset = 10
-anchor_right = 1.0
-offset_bottom = 86.0
-grow_horizontal = 2
-mouse_filter = 2
+[node name="BattleHud" parent="HUD_Layer" instance=ExtResource("11_battle_hud")]
 
-[node name="WindLabel" type="Label" parent="HUD_Layer/PaperStatusBar"]
-layout_mode = 1
-anchors_preset = 5
-anchor_left = 0.5
-anchor_right = 0.5
-offset_left = -160.0
-offset_top = 10.0
-offset_right = 160.0
-offset_bottom = 42.0
-grow_horizontal = 2
-theme_override_colors/font_color = Color(0.113725, 0.356863, 0.619608, 1)
-theme_override_font_sizes/font_size = 24
-text = "WIND  → 1.5"
-horizontal_alignment = 1
+[node name="Overlay_Layer" type="CanvasLayer" parent="."]
+layer = 30
 
-[node name="StatusLabel" type="Label" parent="HUD_Layer/PaperStatusBar"]
-layout_mode = 0
-offset_left = 24.0
-offset_top = 42.0
-offset_right = 1896.0
-offset_bottom = 84.0
-theme_override_colors/font_color = Color(0.101961, 0.0901961, 0.0823529, 0.88)
-theme_override_font_sizes/font_size = 15
-text = "Draft Warfare Week 1 PoC"
+[node name="ResultOverlay" parent="Overlay_Layer" instance=ExtResource("12_result_overlay")]

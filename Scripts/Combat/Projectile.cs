@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using DraftWarfare.Cards;
 using DraftWarfare.Core;
 using DraftWarfare.Terrain;
 using Godot;
@@ -11,6 +12,14 @@ public partial class Projectile : Node2D
     public delegate void DetonatedEventHandler(Vector2 impactPos, float blastRadius, bool directHit);
 
     [Signal]
+    public delegate void HitResolvedEventHandler(
+        TankBase target,
+        int damage,
+        bool isPerfectSolutionCrit,
+        bool isHighArcDouble,
+        string calloutTag);
+
+    [Signal]
     public delegate void ProjectileFinishedEventHandler();
 
     [Export] public GameConfig? Config { get; set; }
@@ -20,6 +29,8 @@ public partial class Projectile : Node2D
     public bool PassedApex { get; private set; }
     public float LaunchElevationDeg { get; private set; }
     public bool ProtractorEligible { get; private set; }
+    public bool IsHighArcCard { get; private set; }
+    public bool FiredByPlayer { get; private set; }
     public bool HasDetonated { get; private set; }
 
     private DestructibleTerrain? _terrain;
@@ -31,6 +42,7 @@ public partial class Projectile : Node2D
     private float _windAccelFactor = BallisticMath.DefaultWindAccelFactor;
     private int _baseDamage = 20;
     private float _blastRadius = 35.0f;
+    private Color _accentColor = Color.FromHtml("#C83228");
     private bool _launched;
 
     private readonly List<Vector2> _trailWorldPoints = new(12);
@@ -49,7 +61,10 @@ public partial class Projectile : Node2D
         float windScale = 1.0f,
         float gravityScale = 1.0f,
         bool protractorEligible = false,
-        GameConfig? config = null)
+        GameConfig? config = null,
+        bool isHighArcCard = false,
+        bool firedByPlayer = true,
+        Color? accentColor = null)
     {
         Config = config ?? Config ?? GameConfig.CreateDefault();
         _terrain = terrain;
@@ -66,6 +81,9 @@ public partial class Projectile : Node2D
         _blastRadius = blastRadius;
         LaunchElevationDeg = launchElevationDeg;
         ProtractorEligible = protractorEligible;
+        IsHighArcCard = isHighArcCard;
+        FiredByPlayer = firedByPlayer;
+        _accentColor = accentColor ?? Config.CorrectionRedColor;
 
         FlightTime = 0.0f;
         PassedApex = false;
@@ -259,8 +277,30 @@ public partial class Projectile : Node2D
                 falloff = Mathf.Lerp(1.0f, 0.4f, t);
             }
 
-            int finalDamage = Mathf.Max(1, Mathf.RoundToInt(_baseDamage * falloff));
-            tank.TakeDamage(finalDamage, isDirect ? "DIRECT" : "BLAST");
+            bool playerHittingEnemy = FiredByPlayer && !tank.IsPlayerTeam;
+            CardEffectResolver.ShotDamageEvaluation eval = CardEffectResolver.EvaluateImpactDamage(
+                _baseDamage,
+                falloff,
+                playerHittingEnemy,
+                IsHighArcCard,
+                LaunchElevationDeg,
+                FlightTime,
+                ProtractorEligible,
+                PassedApex,
+                Config ?? GameConfig.CreateDefault());
+
+            string reason = eval.IsPerfectSolutionCrit ? "QED" :
+                            eval.IsHighArcDouble ? "HIGH_ARC" :
+                            isDirect ? "DIRECT" : "BLAST";
+
+            tank.TakeDamage(eval.FinalDamage, reason, string.IsNullOrEmpty(eval.CalloutTag) ? null : eval.CalloutTag);
+            EmitSignal(
+                SignalName.HitResolved,
+                tank,
+                eval.FinalDamage,
+                eval.IsPerfectSolutionCrit,
+                eval.IsHighArcDouble,
+                eval.CalloutTag);
         }
 
         EmitSignal(SignalName.Detonated, impactPos, _blastRadius, directHitTank != null);
@@ -320,6 +360,6 @@ public partial class Projectile : Node2D
 
         Vector2[] shellPoly = { nose, tailLeft, tailRight };
         DrawColoredPolygon(shellPoly, Config.InkBlackColor);
-        DrawCircle(fwd * 2.0f, 3.0f, Config.CorrectionRedColor);
+        DrawCircle(fwd * 2.0f, 3.2f, _accentColor);
     }
 }

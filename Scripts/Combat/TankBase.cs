@@ -114,7 +114,7 @@ public partial class TankBase : CharacterBody2D
         }
     }
 
-    public virtual void TakeDamage(int amount, string reason = "HIT")
+    public virtual void TakeDamage(int amount, string reason = "HIT", string? customCallout = null)
     {
         if (IsDead || amount <= 0)
         {
@@ -125,10 +125,11 @@ public partial class TankBase : CharacterBody2D
         CurrentHp = Mathf.Max(0, CurrentHp - amount);
         int actualDelta = CurrentHp - prevHp;
 
-        _hitFlashTimer = 0.22f;
-        _lastDamageTag = reason == "FALL" ? $"-{amount} FALL!" :
-                         reason == "ABYSS" ? "OUT!" : $"-{amount}";
-        _damageTagTimer = 1.15f;
+        _hitFlashTimer = 0.24f;
+        _lastDamageTag = !string.IsNullOrEmpty(customCallout) ? customCallout :
+                         reason == "FALL" ? $"-{amount} 墜落!" :
+                         reason == "ABYSS" ? "墜出邊界!" : $"-{amount}";
+        _damageTagTimer = !string.IsNullOrEmpty(customCallout) ? 1.65f : 1.15f;
 
         EmitSignal(SignalName.HealthChanged, CurrentHp, MaxHp, actualDelta, reason);
         QueueRedraw();
@@ -352,7 +353,7 @@ public partial class TankBase : CharacterBody2D
         DrawOverheadHpReadout(tint, stroke);
     }
 
-    private void DrawOverheadHpReadout(Color teamColor, Color inkColor)
+    protected void DrawOverheadHpReadout(Color teamColor, Color inkColor)
     {
         const float barWidth = 48.0f;
         const float barHeight = 5.0f;
@@ -378,14 +379,15 @@ public partial class TankBase : CharacterBody2D
 
             if (_damageTagTimer > 0.0f && !string.IsNullOrEmpty(_lastDamageTag))
             {
-                float floatOffset = (1.15f - _damageTagTimer) * 26.0f;
+                float floatOffset = (1.65f - _damageTagTimer) * 20.0f;
+                bool isSpecial = _lastDamageTag.Contains("Q.E.D.") || _lastDamageTag.Contains("漂亮");
                 DrawString(
                     font,
-                    new Vector2(-40.0f, -54.0f - floatOffset),
+                    new Vector2(-110.0f, -54.0f - floatOffset),
                     _lastDamageTag,
                     HorizontalAlignment.Center,
-                    80.0f,
-                    16,
+                    220.0f,
+                    isSpecial ? 19 : 16,
                     CorrectionRedColor);
             }
         }

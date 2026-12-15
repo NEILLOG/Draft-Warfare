@@ -1,0 +1,33 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Combat/EnemyTankAI.cs" id="1_enemy_ai"]
+[ext_resource type="Resource" path="res://Resources/GameConfig.tres" id="2_game_config"]
+
+[sub_resource type="CapsuleShape2D" id="CapsuleShape2D_rover"]
+radius = 13.0
+height = 44.0
+
+[node name="EnemyRover" type="CharacterBody2D"]
+collision_layer = 4
+collision_mask = 1
+script = ExtResource("1_enemy_ai")
+Config = ExtResource("2_game_config")
+UnitName = "微幅移動小車"
+MaxHp = 50
+MoveSpeed = 110.0
+ElevationMinDeg = 20.0
+ElevationMaxDeg = 75.0
+InitialElevationDeg = 52.0
+InitialFacingDirection = -1
+IsPlayerTeam = false
+Archetype = 1
+AttackDamage = 12
+AttackBlastRadius = 25.0
+SpeedErrorFraction = 0.1
+CanRepositionBeforeFire = true
+MinRepositionDistancePx = 40.0
+MaxRepositionDistancePx = 80.0
+
+[node name="CollisionShape" type="CollisionShape2D" parent="."]
+rotation = 1.5708
+shape = SubResource("CapsuleShape2D_rover")
