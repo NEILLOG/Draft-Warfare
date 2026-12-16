@@ -51,6 +51,13 @@ public partial class TankBase : CharacterBody2D
     private string _lastDamageTag = string.Empty;
     private float _damageTagTimer;
 
+    // Muzzle flash + barrel recoil kickback state
+    private float _muzzleFlashTimer;
+    private float _muzzleFlashDuration = 0.18f;
+    private float _muzzleFlashIntensity = 1.0f;
+    protected float BarrelRecoilOffsetPx =>
+        _muzzleFlashTimer > 0.0f ? (_muzzleFlashTimer / _muzzleFlashDuration) * 6.0f * _muzzleFlashIntensity : 0.0f;
+
     public override void _Ready()
     {
         Config ??= GameConfig.CreateDefault();
@@ -77,9 +84,18 @@ public partial class TankBase : CharacterBody2D
         _airbornePeakY = GlobalPosition.Y;
         _hitFlashTimer = 0.0f;
         _damageTagTimer = 0.0f;
+        _muzzleFlashTimer = 0.0f;
         _lastDamageTag = string.Empty;
         Visible = true;
         SetCollisionLayerValue(IsPlayerTeam ? 2 : 3, true);
+        QueueRedraw();
+    }
+
+    public void TriggerMuzzleFlash(float intensity = 1.0f)
+    {
+        _muzzleFlashIntensity = Mathf.Clamp(intensity, 0.7f, 1.5f);
+        _muzzleFlashDuration = 0.18f;
+        _muzzleFlashTimer = _muzzleFlashDuration;
         QueueRedraw();
     }
 
@@ -195,6 +211,12 @@ public partial class TankBase : CharacterBody2D
         if (_damageTagTimer > 0.0f)
         {
             _damageTagTimer = Mathf.Max(0.0f, _damageTagTimer - dt);
+            QueueRedraw();
+        }
+
+        if (_muzzleFlashTimer > 0.0f)
+        {
+            _muzzleFlashTimer = Mathf.Max(0.0f, _muzzleFlashTimer - dt);
             QueueRedraw();
         }
 
@@ -366,16 +388,19 @@ public partial class TankBase : CharacterBody2D
         Color fillWash = new Color(tint.R, tint.G, tint.B, IsDead ? 0.14f : 0.28f);
         Color stroke = IsDead ? PencilGrayColor : CharcoalInkColor;
 
-        // 1. Cannon Barrel (drawn behind turret dome)
+        // 1. Cannon Barrel (with subtle recoil kickback on fire)
         Vector2 pivot = TurretPivotOffset;
         Vector2 fireDir = GetFireDirection();
-        Vector2 barrelEnd = pivot + fireDir * BarrelLength;
+        Vector2 barrelEnd = pivot + fireDir * Mathf.Max(14.0f, BarrelLength - BarrelRecoilOffsetPx);
         DrawLine(pivot, barrelEnd, stroke, 7.5f, true);
         DrawLine(pivot, barrelEnd, tint, 4.0f, true);
 
         // Muzzle ring
         Vector2 perp = new Vector2(-fireDir.Y, fireDir.X) * 4.5f;
         DrawLine(barrelEnd - perp, barrelEnd + perp, stroke, 3.0f, true);
+
+        // Hand-inked muzzle flame + expanding smoke puffs
+        DrawMuzzleFlashEffect(pivot + fireDir * BarrelLength, fireDir);
 
         // 2. Stubby Turret Dome (SV-01 Chubby Tiger silhouette)
         var turretRect = new Rect2(-13.0f, -20.0f, 26.0f, 14.0f);
@@ -422,6 +447,74 @@ public partial class TankBase : CharacterBody2D
 
         // 6. Lightweight Paper-Transparent HP Readout above unit (zero opaque black boxes)
         DrawOverheadHpReadout(tint, stroke);
+    }
+
+    protected void DrawMuzzleFlashEffect(Vector2 muzzleLocalPos, Vector2 fireDir)
+    {
+        if (_muzzleFlashTimer <= 0.0f)
+        {
+            return;
+        }
+
+        float t = 1.0f - Mathf.Clamp(_muzzleFlashTimer / _muzzleFlashDuration, 0.0f, 1.0f);
+        Vector2 perp = new Vector2(-fireDir.Y, fireDir.X);
+        float scale = _muzzleFlashIntensity;
+
+        // 1. Spiky hand-drawn flame petals during the initial 0.09s flash
+        if (t < 0.52f)
+        {
+            float ft = t / 0.52f;
+            float flameAlpha = 1.0f - ft * ft;
+            float reach = Mathf.Lerp(10.0f, 34.0f, 1.0f - (1.0f - ft) * (1.0f - ft)) * scale;
+            float spread = Mathf.Lerp(13.0f, 7.0f, ft) * scale;
+
+            Vector2[] outerFlame =
+            {
+                muzzleLocalPos - perp * (4.0f * scale),
+                muzzleLocalPos + fireDir * (reach * 0.55f) - perp * spread,
+                muzzleLocalPos + fireDir * (reach * 0.42f) - perp * (spread * 0.35f),
+                muzzleLocalPos + fireDir * reach,
+                muzzleLocalPos + fireDir * (reach * 0.42f) + perp * (spread * 0.35f),
+                muzzleLocalPos + fireDir * (reach * 0.55f) + perp * spread,
+                muzzleLocalPos + perp * (4.0f * scale)
+            };
+
+            Color orangeRed = new Color(0.96f, 0.46f, 0.14f, flameAlpha * 0.94f);
+            Color ink = new Color(CharcoalInkColor.R, CharcoalInkColor.G, CharcoalInkColor.B, flameAlpha * 0.85f);
+            DrawColoredPolygon(outerFlame, orangeRed);
+
+            Vector2[] closedFlame = new Vector2[outerFlame.Length + 1];
+            for (int i = 0; i < outerFlame.Length; i++) closedFlame[i] = outerFlame[i];
+            closedFlame[outerFlame.Length] = outerFlame[0];
+            DrawPolyline(closedFlame, ink, 1.8f, true);
+
+            // Bright warm-yellow inner core
+            Vector2[] coreFlame =
+            {
+                muzzleLocalPos - perp * (2.5f * scale),
+                muzzleLocalPos + fireDir * (reach * 0.62f),
+                muzzleLocalPos + perp * (2.5f * scale)
+            };
+            DrawColoredPolygon(coreFlame, new Color(1.0f, 0.94f, 0.66f, flameAlpha));
+        }
+
+        // 2. Expanding sketchy graphite smoke puffs drifting forward from muzzle
+        float smokeAlpha = (1.0f - t) * 0.58f;
+        Color smokeFill = new Color(0.94f, 0.92f, 0.87f, smokeAlpha);
+        Color smokeRim = new Color(PencilGrayColor.R, PencilGrayColor.G, PencilGrayColor.B, smokeAlpha * 1.15f);
+
+        float distMain = Mathf.Lerp(8.0f, 30.0f, t) * scale;
+        float rMain = Mathf.Lerp(4.5f, 12.5f, t) * scale;
+        Vector2 p1 = muzzleLocalPos + fireDir * distMain + perp * (4.0f * t * scale);
+        Vector2 p2 = muzzleLocalPos + fireDir * (distMain * 0.72f) - perp * (8.0f * t * scale);
+        Vector2 p3 = muzzleLocalPos + fireDir * (distMain * 0.45f) + perp * (9.0f * t * scale);
+
+        DrawCircle(p1, rMain, smokeFill);
+        DrawArc(p1, rMain, 0.0f, Mathf.Tau, 12, smokeRim, 1.4f, true);
+        DrawCircle(p2, rMain * 0.72f, smokeFill);
+        DrawArc(p2, rMain * 0.72f, 0.0f, Mathf.Tau, 10, smokeRim, 1.2f, true);
+        DrawCircle(p3, rMain * 0.55f, smokeFill);
+        DrawArc(p3, rMain * 0.55f, 0.0f, Mathf.Tau, 10, smokeRim, 1.1f, true);
     }
 
     protected void DrawOverheadHpReadout(Color teamColor, Color inkColor)

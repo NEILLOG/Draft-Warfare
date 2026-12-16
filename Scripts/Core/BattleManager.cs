@@ -91,6 +91,20 @@ public partial class BattleManager : Node2D
     private float _pendingFollowUpElevation;
     private CardEffectResolver.ConsumedShotContext _pendingFollowUpContext;
 
+    // Delayed sequential vertical blasts for Heavy Eraser (BAM -> BAM -> BAM feel!)
+    private struct PendingDrillBlast
+    {
+        public float DelayRemaining;
+        public Vector2 WorldPos;
+        public float BlastRadius;
+        public int SecondaryDamage;
+        public Color AccentColor;
+        public int SessionVersion;
+        public int StepNumber;
+    }
+
+    private readonly List<PendingDrillBlast> _pendingDrillBlasts = new();
+
     private int _activeProjectiles;
     private bool _returnToEnemyQueueAfterFlight;
     private float _postImpactSettleTimer;
@@ -346,6 +360,7 @@ public partial class BattleManager : Node2D
             if (_pendingFollowUpTimer <= 0.0f)
             {
                 _hasPendingFollowUpShot = false;
+                _playerTank.TriggerMuzzleFlash(1.1f);
                 LaunchPlayerCardProjectile(
                     _pendingFollowUpMuzzle,
                     _pendingFollowUpVel,
@@ -357,9 +372,31 @@ public partial class BattleManager : Node2D
             }
         }
 
+        // Delayed 3-stage vertical chain blasts for Heavy Eraser
+        for (int i = _pendingDrillBlasts.Count - 1; i >= 0; i--)
+        {
+            PendingDrillBlast blast = _pendingDrillBlasts[i];
+            if (blast.SessionVersion != _sessionVersion)
+            {
+                _pendingDrillBlasts.RemoveAt(i);
+                continue;
+            }
+
+            blast.DelayRemaining -= dt;
+            if (blast.DelayRemaining <= 0.0f)
+            {
+                _pendingDrillBlasts.RemoveAt(i);
+                ExecuteDelayedDrillBlast(blast);
+            }
+            else
+            {
+                _pendingDrillBlasts[i] = blast;
+            }
+        }
+
         if (Phase == BattlePhase.ProjectileInFlight)
         {
-            if (_activeProjectiles > 0 || _hasPendingFollowUpShot)
+            if (_activeProjectiles > 0 || _hasPendingFollowUpShot || _pendingDrillBlasts.Count > 0)
             {
                 return;
             }
@@ -425,6 +462,7 @@ public partial class BattleManager : Node2D
         _sessionVersion++;
         _activeProjectiles = 0;
         _hasPendingFollowUpShot = false;
+        _pendingDrillBlasts.Clear();
         _returnToEnemyQueueAfterFlight = false;
         _postImpactSettleTimer = 0.0f;
         _enemyActionQueue.Clear();
@@ -632,6 +670,7 @@ public partial class BattleManager : Node2D
         _returnToEnemyQueueAfterFlight = false;
         EnterProjectileInFlight();
 
+        _playerTank.TriggerMuzzleFlash(Mathf.Lerp(0.85f, 1.35f, chargeRatio));
         _audioManager?.PlayCannonFire(chargeRatio);
         _cameraRig?.AddShake(5.5f, 0.14f);
 
@@ -706,6 +745,7 @@ public partial class BattleManager : Node2D
             EnterProjectileInFlight();
         }
 
+        shooter.TriggerMuzzleFlash(1.1f);
         _audioManager?.PlayCannonFire(0.6f);
         _cameraRig?.AddShake(4.8f, 0.12f);
 
@@ -819,17 +859,43 @@ public partial class BattleManager : Node2D
             }
 
             bool isWhiteout = radius >= 75.0f;
-            SpawnExplosionParticles(impactPos, radius, accentColor ?? Config?.CorrectionRedColor ?? Colors.Red, isWhiteout);
+            Color fxColor = accentColor ?? Config?.CorrectionRedColor ?? Colors.Red;
+            SpawnExplosionParticles(impactPos, radius, fxColor, isWhiteout);
             _audioManager?.PlayExplosion(radius, directHit);
 
-            float shakeStrength = isWhiteout ? 20.0f : (verticalDrill ? 15.0f : (directHit ? 14.0f : 9.5f));
-            float shakeDuration = isWhiteout ? 0.42f : 0.25f;
+            float shakeStrength = isWhiteout ? 20.0f : (verticalDrill ? 13.0f : (directHit ? 14.0f : 9.5f));
+            float shakeDuration = isWhiteout ? 0.42f : 0.24f;
             _cameraRig?.AddShake(shakeStrength, shakeDuration);
 
-            if (isWhiteout || verticalDrill || directHit)
+            if (isWhiteout || directHit)
             {
                 _cameraRig?.TriggerHitstop(0.04f);
                 _cameraRig?.AddZoomPunch(isWhiteout ? 0.032f : 0.018f);
+            }
+
+            // Heavy Eraser: schedule blast #2 (+0.17s) and blast #3 (+0.34s) vertically downward
+            if (verticalDrill)
+            {
+                _pendingDrillBlasts.Add(new PendingDrillBlast
+                {
+                    DelayRemaining = 0.17f,
+                    WorldPos = impactPos + new Vector2(0.0f, radius * 0.85f),
+                    BlastRadius = radius * 0.90f,
+                    SecondaryDamage = Mathf.Max(4, Mathf.RoundToInt(baseDamage * 0.45f)),
+                    AccentColor = fxColor,
+                    SessionVersion = sessionSnapshot,
+                    StepNumber = 2
+                });
+                _pendingDrillBlasts.Add(new PendingDrillBlast
+                {
+                    DelayRemaining = 0.34f,
+                    WorldPos = impactPos + new Vector2(0.0f, radius * 1.65f),
+                    BlastRadius = radius * 0.82f,
+                    SecondaryDamage = Mathf.Max(4, Mathf.RoundToInt(baseDamage * 0.45f)),
+                    AccentColor = fxColor,
+                    SessionVersion = sessionSnapshot,
+                    StepNumber = 3
+                });
             }
         };
 
@@ -1054,6 +1120,7 @@ public partial class BattleManager : Node2D
         _trajectoryPreview.ClearPreview();
         _enemyActionQueue.Clear();
         _hasPendingFollowUpShot = false;
+        _pendingDrillBlasts.Clear();
 
         foreach (EnemyTankAI enemy in _enemies)
         {
@@ -1079,13 +1146,44 @@ public partial class BattleManager : Node2D
         PublishNotice(playerWon ? "全關卡制霸！100分通關！" : $"戰車損毀！止步第 {Run.CurrentStageIndex + 1}/{RunManager.TotalStages} 關");
     }
 
+    private void ExecuteDelayedDrillBlast(PendingDrillBlast blast)
+    {
+        _terrain.CarveCircle(blast.WorldPos, blast.BlastRadius);
+        SpawnExplosionParticles(blast.WorldPos, blast.BlastRadius, blast.AccentColor, isWhiteout: false);
+        _audioManager?.PlayExplosion(blast.BlastRadius + blast.StepNumber * 10.0f, blast.StepNumber == 3);
+        _cameraRig?.AddShake(10.0f + blast.StepNumber * 2.0f, 0.22f);
+        if (blast.StepNumber == 3)
+        {
+            _cameraRig?.AddZoomPunch(0.018f);
+        }
+
+        // Apply secondary shaft damage if any tank slipped into the drilling blast zone
+        Godot.Collections.Array<Node> tankNodes = GetTree().GetNodesInGroup(TankBase.TanksGroupName);
+        foreach (Node node in tankNodes)
+        {
+            if (node is not TankBase tank || tank.IsDead)
+            {
+                continue;
+            }
+
+            float dist = blast.WorldPos.DistanceTo(tank.GetHitboxCenterGlobal());
+            if (dist <= blast.BlastRadius + tank.BlastHitboxRadius)
+            {
+                tank.TakeDamage(blast.SecondaryDamage, "DRILL");
+                SpawnFloatingText(tank.GlobalPosition + new Vector2(0.0f, -50.0f), $"-{blast.SecondaryDamage}", FloatingTextStyle.NormalDamage);
+            }
+        }
+
+        _postImpactSettleTimer = 0.38f;
+    }
+
     private void OnTankFallDamage(TankBase tank, int damage, float fallDistancePx)
     {
         Vector2 popupPos = tank.GlobalPosition + new Vector2(0.0f, -58.0f);
-        SpawnFloatingText(popupPos, $"-{damage}", FloatingTextStyle.FallDamage, $"↓ 墜落 {Mathf.RoundToInt(fallDistancePx)}px!");
+        SpawnFloatingText(popupPos, $"-{damage}", FloatingTextStyle.FallDamage, "↓ 重摔!");
         _cameraRig?.AddShake(Mathf.Clamp(damage * 0.45f, 5.0f, 14.0f), 0.20f);
         _audioManager?.PlayExplosion(25.0f, false);
-        PublishNotice($"{tank.UnitName} 墜落 {Mathf.RoundToInt(fallDistancePx)}px（-{damage} HP）");
+        PublishNotice($"{tank.UnitName} 高空重摔（-{damage} HP）");
     }
 
     private void SpawnExplosionParticles(Vector2 worldPos, float blastRadius, Color accentColor, bool isWhiteout)

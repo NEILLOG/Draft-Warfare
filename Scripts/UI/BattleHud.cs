@@ -29,6 +29,7 @@ public partial class BattleHud : Control
     private Button? _deckToggleButton;
 
     private float _animTime;
+    private float _windScrollOffset;
     private string _noticeText = "準備開戰";
     private float _noticeTimer;
     private bool _showDeckPanel;
@@ -63,10 +64,18 @@ public partial class BattleHud : Control
 
     public override void _Process(double delta)
     {
-        _animTime += (float)delta;
+        float dt = (float)delta;
+        _animTime += dt;
         if (_noticeTimer > 0.0f)
         {
-            _noticeTimer = Mathf.Max(0.0f, _noticeTimer - (float)delta);
+            _noticeTimer = Mathf.Max(0.0f, _noticeTimer - dt);
+        }
+
+        if (_battleManager != null)
+        {
+            bool windIgnored = _battleManager.CardResolver.IgnoreWindNextShot && _battleManager.Phase == BattlePhase.PlayerTurn;
+            float effectiveWind = windIgnored ? 0.0f : _battleManager.CurrentWind;
+            _windScrollOffset += effectiveWind * 52.0f * dt;
         }
 
         QueueRedraw();
@@ -186,8 +195,8 @@ public partial class BattleHud : Control
 
         if (_volDownButton != null && _volUpButton != null && _muteButton != null)
         {
-            const float vx = 420.0f;
-            const float vy = 20.0f;
+            const float vx = 372.0f;
+            const float vy = 18.0f;
             _muteButton.Position = new Vector2(vx, vy);
             _muteButton.Size = new Vector2(86.0f, 26.0f);
             _volDownButton.Position = new Vector2(vx + 92.0f, vy);
@@ -253,6 +262,7 @@ public partial class BattleHud : Control
             view = new Vector2(1920.0f, 1080.0f);
         }
 
+        DrawAmbientWindStreaks(view);
         DrawTopPlayerStatus();
         DrawTopAudioAndRelics();
         DrawTopWindRuler(view);
@@ -265,6 +275,50 @@ public partial class BattleHud : Control
         if (_showDeckPanel)
         {
             DrawDeckInspectorPopup(view);
+        }
+    }
+
+    private void DrawAmbientWindStreaks(Vector2 view)
+    {
+        if (_battleManager == null)
+        {
+            return;
+        }
+
+        bool windIgnored = _battleManager.CardResolver.IgnoreWindNextShot && _battleManager.Phase == BattlePhase.PlayerTurn;
+        float wind = windIgnored ? 0.0f : _battleManager.CurrentWind;
+        float absWind = Mathf.Abs(wind);
+        if (absWind < 0.25f)
+        {
+            return;
+        }
+
+        float norm = Mathf.Clamp(absWind / Mathf.Max(0.5f, _config.WindMax), 0.0f, 1.0f);
+        int streakCount = Mathf.Clamp(Mathf.RoundToInt(4 + norm * 10), 4, 14);
+        float streakLen = Mathf.Lerp(28.0f, 92.0f, norm);
+        float alpha = Mathf.Lerp(0.11f, 0.28f, norm);
+        Color streakCol = absWind >= 3.5f
+            ? new Color(_config.CorrectionRedColor.R, _config.CorrectionRedColor.G, _config.CorrectionRedColor.B, alpha)
+            : new Color(_config.PenBlueColor.R, _config.PenBlueColor.G, _config.PenBlueColor.B, alpha);
+
+        float spanW = view.X + 220.0f;
+        for (int i = 0; i < streakCount; i++)
+        {
+            // Deterministic pseudo-random sky lanes (y = 95..440)
+            float seedX = ((i * 389.0f) % spanW);
+            float x = Mathf.PosMod(seedX + _windScrollOffset * (0.75f + (i % 3) * 0.22f), spanW) - 110.0f;
+            float y = 104.0f + ((i * 73.0f) % 330.0f) + Mathf.Sin(_animTime * 2.1f + i) * 5.0f;
+            float dir = wind >= 0.0f ? 1.0f : -1.0f;
+
+            Vector2 start = new Vector2(x, y);
+            Vector2 end = new Vector2(x + dir * streakLen, y);
+            DrawLine(start, end, streakCol, 1.5f, true);
+
+            // Tiny wind curl arrowhead at leading tip on strong wind
+            if (absWind >= 2.5f)
+            {
+                DrawLine(end, end + new Vector2(-dir * 7.0f, -3.5f), streakCol, 1.3f, true);
+            }
         }
     }
 
@@ -283,19 +337,9 @@ public partial class BattleHud : Control
         Color pencil = _config.PencilGrayColor;
 
         const float x = 30.0f;
-        const float y = 16.0f;
-        const float barW = 240.0f;
-        const float barH = 13.0f;
+        const float y = 18.0f;
 
-        if (font != null)
-        {
-            DrawString(font, new Vector2(x, y + 16.0f), $"SV-01 矮胖虎  {player.CurrentHp}/{player.MaxHp}   ·  {_battleManager.Run.GetStageTitle()}", HorizontalAlignment.Left, -1.0f, 16, blue);
-        }
-
-        float ratio = player.MaxHp > 0 ? Mathf.Clamp((float)player.CurrentHp / player.MaxHp, 0.0f, 1.0f) : 0.0f;
-        DrawRect(new Rect2(x, y + 23.0f, barW * ratio, barH), new Color(blue.R, blue.G, blue.B, 0.78f), true);
-        DrawRect(new Rect2(x, y + 23.0f, barW, barH), ink, false, 1.9f);
-
+        // Clean stage + turn header (no redundant SV-01 HP bar — tank already shows HP overhead!)
         string phaseText = _battleManager.Phase switch
         {
             BattlePhase.PlayerTurn => "玩家回合",
@@ -309,25 +353,41 @@ public partial class BattleHud : Control
         Color phaseColor = _battleManager.Phase == BattlePhase.EnemyTurn ? red : ink;
         if (font != null)
         {
-            DrawString(font, new Vector2(x, y + 54.0f), $"第 {_battleManager.TurnNumber} 回合 · {phaseText}   |   可移動 {Mathf.RoundToInt(player.RemainingTurnMovePx)}px", HorizontalAlignment.Left, -1.0f, 13, phaseColor);
+            DrawString(font, new Vector2(x, y + 18.0f), _battleManager.Run.GetStageTitle(), HorizontalAlignment.Left, -1.0f, 17, blue);
+            DrawString(font, new Vector2(x, y + 40.0f), $"第 {_battleManager.TurnNumber} 回合 · {phaseText}", HorizontalAlignment.Left, -1.0f, 14, phaseColor);
         }
 
-        DrawLine(new Vector2(x, y + 61.0f), new Vector2(x + 368.0f, y + 61.0f), new Color(pencil.R, pencil.G, pencil.B, 0.45f), 1.2f, true);
+        // Intuitive draft-paper grid movement meter (1 cell = 50px background square!)
+        float cellPx = Mathf.Max(10.0f, _config.GridCellSizePx);
+        float maxCells = Mathf.Max(1.0f, player.TurnMoveLimitPx / cellPx);
+        float remainCells = Mathf.Clamp(player.RemainingTurnMovePx / cellPx, 0.0f, maxCells);
+        int totalSegments = Mathf.Clamp(Mathf.RoundToInt(maxCells), 1, 10);
+
+        const float segW = 20.0f;
+        const float segH = 9.0f;
+        const float segGap = 4.0f;
+        float meterX = x + 150.0f;
+        float meterY = y + 30.0f;
+
+        for (int i = 0; i < totalSegments; i++)
+        {
+            var segRect = new Rect2(meterX + i * (segW + segGap), meterY, segW, segH);
+            float fillFrac = Mathf.Clamp(remainCells - i, 0.0f, 1.0f);
+            if (fillFrac > 0.01f)
+            {
+                DrawRect(new Rect2(segRect.Position, new Vector2(segW * fillFrac, segH)), new Color(blue.R, blue.G, blue.B, 0.78f), true);
+            }
+            DrawRect(segRect, fillFrac > 0.01f ? ink : pencil, false, 1.3f);
+        }
 
         if (font != null)
         {
-            string lastStr = player.HasLastShot
-                ? $"上次發射：{Mathf.RoundToInt(player.LastShotAngleDeg)}° / {Mathf.RoundToInt(player.LastShotPowerRatio * 100.0f)}%"
-                : "上次發射：尚未開火";
-            string liveStr = player.IsCharging
-                ? $"目前：{Mathf.RoundToInt(player.ElevationDeg)}° / 蓄力 {Mathf.RoundToInt(player.ChargeRatio * 100.0f)}%"
-                : $"目前仰角：{Mathf.RoundToInt(player.ElevationDeg)}°";
+            DrawString(font, new Vector2(meterX, meterY + 23.0f), $"移動力：{remainCells:0.0} / {maxCells:0.0} 格", HorizontalAlignment.Left, -1.0f, 12, pencil);
+        }
 
-            float highArcDeg = _battleManager.Relics.GetEffectiveHighArcThresholdDeg(_config);
-            DrawString(font, new Vector2(x, y + 80.0f), lastStr, HorizontalAlignment.Left, -1.0f, 13, pencil);
-            DrawString(font, new Vector2(x + 196.0f, y + 80.0f), liveStr, HorizontalAlignment.Left, -1.0f, 13, player.ElevationDeg >= highArcDeg ? red : blue);
-
-            // Active turn buff ribbon
+        // Active turn buff ribbon (Protractor / WindNeedle / DoubleNotes)
+        if (font != null && _battleManager.Phase == BattlePhase.PlayerTurn)
+        {
             var buffs = new List<string>();
             if (_battleManager.CardResolver.ProtractorActiveThisTurn)
             {
@@ -343,9 +403,9 @@ public partial class BattleHud : Control
                 buffs.Add("×2 雙倍連射");
             }
 
-            if (buffs.Count > 0 && _battleManager.Phase == BattlePhase.PlayerTurn)
+            if (buffs.Count > 0)
             {
-                DrawString(font, new Vector2(x, y + 100.0f), string.Join("   ", buffs), HorizontalAlignment.Left, -1.0f, 13, red);
+                DrawString(font, new Vector2(x, y + 74.0f), string.Join("   ", buffs), HorizontalAlignment.Left, -1.0f, 13, red);
             }
         }
     }
@@ -377,8 +437,8 @@ public partial class BattleHud : Control
         IReadOnlyList<RelicData> relics = _battleManager.Relics.OwnedRelics;
         if (font != null && relics.Count > 0)
         {
-            float rx = 420.0f;
-            const float ry = 54.0f;
+            float rx = 372.0f;
+            const float ry = 50.0f;
             foreach (RelicData relic in relics)
             {
                 string tag = $"{relic.IconGlyph} {relic.DisplayName}";

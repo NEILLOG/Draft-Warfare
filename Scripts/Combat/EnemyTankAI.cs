@@ -435,17 +435,18 @@ public partial class EnemyTankAI : TankBase
         Color fillWash = new Color(tint.R, tint.G, tint.B, IsDead ? 0.14f : 0.32f);
         Color stroke = IsDead ? PencilGrayColor : CharcoalInkColor;
 
-        // Twin heavy artillery barrels
+        // Twin heavy artillery barrels (with recoil & muzzle flash)
         Vector2 pivot = TurretPivotOffset + new Vector2(0.0f, -6.0f);
         Vector2 fireDir = GetFireDirection();
         Vector2 perp = new Vector2(-fireDir.Y, fireDir.X) * 5.0f;
-        Vector2 endA = pivot + perp + fireDir * (BarrelLength + 12.0f);
-        Vector2 endB = pivot - perp + fireDir * (BarrelLength + 8.0f);
+        Vector2 endA = pivot + perp + fireDir * (BarrelLength + 12.0f - BarrelRecoilOffsetPx);
+        Vector2 endB = pivot - perp + fireDir * (BarrelLength + 8.0f - BarrelRecoilOffsetPx);
 
         DrawLine(pivot + perp, endA, stroke, 7.5f, true);
         DrawLine(pivot + perp, endA, tint, 3.8f, true);
         DrawLine(pivot - perp, endB, stroke, 7.5f, true);
         DrawLine(pivot - perp, endB, tint, 3.8f, true);
+        DrawMuzzleFlashEffect(pivot + fireDir * (BarrelLength + 10.0f), fireDir);
 
         // Fortress command tower + red exam-stamp crown
         var tower = new Rect2(-22.0f, -26.0f, 44.0f, 20.0f);
@@ -495,12 +496,13 @@ public partial class EnemyTankAI : TankBase
         Color fillWash = new Color(tint.R, tint.G, tint.B, IsDead ? 0.14f : 0.28f);
         Color stroke = IsDead ? PencilGrayColor : CharcoalInkColor;
 
-        // Thick heavy artillery barrel
+        // Thick heavy artillery barrel (with recoil & muzzle flash)
         Vector2 pivot = TurretPivotOffset;
         Vector2 fireDir = GetFireDirection();
-        Vector2 barrelEnd = pivot + fireDir * (BarrelLength + 4.0f);
+        Vector2 barrelEnd = pivot + fireDir * (BarrelLength + 4.0f - BarrelRecoilOffsetPx);
         DrawLine(pivot, barrelEnd, stroke, 9.5f, true);
         DrawLine(pivot, barrelEnd, tint, 5.2f, true);
+        DrawMuzzleFlashEffect(pivot + fireDir * (BarrelLength + 4.0f), fireDir);
 
         // Reinforced cupola dome
         DrawArc(pivot, 16.0f, Mathf.Pi, Mathf.Tau, 18, stroke, 2.8f, true);

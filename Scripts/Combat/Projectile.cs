@@ -283,13 +283,8 @@ public partial class Projectile : Node2D
         _impactFlashTimer = ImpactFlashDuration;
 
         // 1. Carve watercolor terrain mask & queue deferred collision polygon rebuild
+        // (For VerticalDrill / Heavy Eraser, blasts #2 and #3 are chained with dramatic delay by BattleManager)
         _terrain?.CarveCircle(impactPos, _blastRadius);
-        if (VerticalDrill && _terrain != null)
-        {
-            // Heavy Eraser drills straight downward to open cliff-fall pits
-            _terrain.CarveCircle(impactPos + new Vector2(0.0f, _blastRadius * 0.85f), _blastRadius * 0.90f);
-            _terrain.CarveCircle(impactPos + new Vector2(0.0f, _blastRadius * 1.65f), _blastRadius * 0.82f);
-        }
 
         // 2. Apply blast damage to all tanks in blast radius
         Godot.Collections.Array<Node> tankNodes = GetTree().GetNodesInGroup(TankBase.TanksGroupName);
