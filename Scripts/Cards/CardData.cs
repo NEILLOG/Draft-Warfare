@@ -12,7 +12,13 @@ public enum CardSpecialEffect
 {
     None = 0,
     Protractor = 1,
-    HighArcDouble = 2
+    HighArcDouble = 2,
+    WindNeedle = 3,
+    SplitAtApex = 4,
+    VerticalDrill = 5,
+    WashiTapeRepair = 6,
+    RedrawHand = 7,
+    DoubleFire = 8
 }
 
 [GlobalClass]

@@ -1,0 +1,20 @@
+[gd_resource type="Resource" script_class="CardData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Cards/CardData.cs" id="1_card_data"]
+
+[resource]
+script = ExtResource("1_card_data")
+CardId = "double_notes"
+DisplayName = "雙倍筆記"
+ShortTag = "連射爆發"
+Description = "下一發彈藥連射2發(70%)"
+Kind = 1
+ApCost = 1
+BaseDamage = 0
+BlastRadius = 0.0
+WindScale = 1.0
+GravityScale = 1.0
+MaxUsesPerTurn = 0
+SpecialEffect = 8
+IsDefaultWeapon = false
+AccentColor = Color(0.784314, 0.196078, 0.156863, 1)

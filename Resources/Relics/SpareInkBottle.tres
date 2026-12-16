@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="RelicData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Cards/RelicData.cs" id="1_relic_data"]
+
+[resource]
+script = ExtResource("1_relic_data")
+RelicId = "spare_ink_bottle"
+DisplayName = "備用墨水瓶"
+IconGlyph = "💧"
+Description = "每關第 1 回合額外 +1 AP"
+AccentColor = Color(0.113725, 0.356863, 0.619608, 1)
+HighArcThresholdOffsetDeg = 0.0
+BlastRadiusBonusRatio = 0.0
+PerfectSolutionCritBonus = 0.0
+FirstTurnBonusAp = 1
+BonusTurnMovePx = 0.0
+BonusStepUpPx = 0.0

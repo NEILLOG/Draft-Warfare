@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="RelicData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Cards/RelicData.cs" id="1_relic_data"]
+
+[resource]
+script = ExtResource("1_relic_data")
+RelicId = "grading_red_pen"
+DisplayName = "批改紅筆"
+IconGlyph = "✎"
+Description = "Q.E.D. 完美解暴擊 1.5x → 1.75x"
+AccentColor = Color(0.784314, 0.196078, 0.156863, 1)
+HighArcThresholdOffsetDeg = 0.0
+BlastRadiusBonusRatio = 0.0
+PerfectSolutionCritBonus = 0.25
+FirstTurnBonusAp = 0
+BonusTurnMovePx = 0.0
+BonusStepUpPx = 0.0

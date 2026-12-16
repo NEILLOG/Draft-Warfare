@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using DraftWarfare.Cards;
 using DraftWarfare.Combat;
@@ -7,24 +8,30 @@ using Godot;
 namespace DraftWarfare.UI;
 
 /// <summary>
-/// Skeleton Battle HUD strictly following the 70%-whitespace draft paper principle:
-/// zero opaque black boxes; transparent paper backing with pen-blue (#1D5B9E),
-/// correction-red (#C83228), charcoal ink (#1A1715), and 2B pencil gray (#7A7874).
+/// Skeleton Battle HUD upgraded for Alpha M1 Mini-Run:
+/// - Permanent Main Cannon ([1]) + up to 4 cycling hand cards ([2]~[5])
+/// - Draw/Discard pile counters + toggleable paper Deck Viewer
+/// - Owned Drafting-Tool Relics strip & Stage title
+/// - Zero opaque black boxes (70%-whitespace draft paper principle).
 /// </summary>
 public partial class BattleHud : Control
 {
+    private const int MaxCardSlots = 5; // Slot 0 = Permanent Main Cannon, Slots 1..4 = Hand
+
     private BattleManager? _battleManager;
     private GameConfig _config = GameConfig.CreateDefault();
 
-    private readonly List<Button> _cardButtons = new();
+    private readonly List<Button> _slotButtons = new();
     private Button? _endTurnButton;
     private Button? _volDownButton;
     private Button? _volUpButton;
     private Button? _muteButton;
+    private Button? _deckToggleButton;
 
     private float _animTime;
     private string _noticeText = "準備開戰";
     private float _noticeTimer;
+    private bool _showDeckPanel;
 
     public override void _Ready()
     {
@@ -43,7 +50,8 @@ public partial class BattleHud : Control
         _battleManager.BattleNotice += OnBattleNotice;
         _battleManager.BattleRestarted += () =>
         {
-            _noticeText = "戰場已重置";
+            _showDeckPanel = false;
+            _noticeText = "新一輪作戰開始！";
             _noticeTimer = 2.5f;
             RefreshButtons();
         };
@@ -73,66 +81,42 @@ public partial class BattleHud : Control
 
     private void BuildInteractiveButtons()
     {
-        foreach (Button btn in _cardButtons)
+        foreach (Button btn in _slotButtons)
         {
             btn.QueueFree();
         }
-        _cardButtons.Clear();
+        _slotButtons.Clear();
 
-        if (_endTurnButton != null && IsInstanceValid(_endTurnButton))
-        {
-            _endTurnButton.QueueFree();
-            _endTurnButton = null;
-        }
-
+        FreeButtonIfValid(ref _endTurnButton);
         FreeButtonIfValid(ref _volDownButton);
         FreeButtonIfValid(ref _volUpButton);
         FreeButtonIfValid(ref _muteButton);
+        FreeButtonIfValid(ref _deckToggleButton);
 
         if (_battleManager == null)
         {
             return;
         }
 
-        int cardCount = _battleManager.CardResolver.Deck.Count;
-        for (int i = 0; i < cardCount; i++)
+        for (int i = 0; i < MaxCardSlots; i++)
         {
-            int capturedIndex = i;
-            var btn = new Button
-            {
-                Name = $"CardButton_{i}",
-                FocusMode = FocusModeEnum.None,
-                MouseDefaultCursorShape = CursorShape.PointingHand,
-                Flat = true,
-                Text = string.Empty
-            };
-
-            ApplyTransparentButtonStyle(btn);
-            btn.Pressed += () => _battleManager?.SelectOrUseCardByIndex(capturedIndex);
-            AddChild(btn);
-            _cardButtons.Add(btn);
+            int capturedSlot = i;
+            Button btn = CreateTransparentHudButton($"CardSlotButton_{i}", () => _battleManager?.SelectOrUseCardByIndex(capturedSlot));
+            _slotButtons.Add(btn);
         }
 
-        _endTurnButton = new Button
-        {
-            Name = "EndTurnStampButton",
-            FocusMode = FocusModeEnum.None,
-            MouseDefaultCursorShape = CursorShape.PointingHand,
-            Flat = true,
-            Text = string.Empty
-        };
-
-        ApplyTransparentButtonStyle(_endTurnButton);
-        _endTurnButton.Pressed += () => _battleManager?.EndPlayerTurn();
-        AddChild(_endTurnButton);
-
-        // Compact paper-style SFX volume & mute buttons
+        _endTurnButton = CreateTransparentHudButton("EndTurnStampButton", () => _battleManager?.EndPlayerTurn());
         _volDownButton = CreateTransparentHudButton("VolDownButton", () => _battleManager?.Audio?.StepMasterVolume(-0.1f));
         _volUpButton = CreateTransparentHudButton("VolUpButton", () => _battleManager?.Audio?.StepMasterVolume(0.1f));
         _muteButton = CreateTransparentHudButton("MuteButton", () => _battleManager?.Audio?.ToggleMute());
+        _deckToggleButton = CreateTransparentHudButton("DeckToggleButton", () =>
+        {
+            _showDeckPanel = !_showDeckPanel;
+            QueueRedraw();
+        });
     }
 
-    private Button CreateTransparentHudButton(string name, System.Action onPressed)
+    private Button CreateTransparentHudButton(string name, Action onPressed)
     {
         var btn = new Button
         {
@@ -142,7 +126,14 @@ public partial class BattleHud : Control
             Flat = true,
             Text = string.Empty
         };
-        ApplyTransparentButtonStyle(btn);
+
+        var empty = new StyleBoxEmpty();
+        btn.AddThemeStyleboxOverride("normal", empty);
+        btn.AddThemeStyleboxOverride("hover", empty);
+        btn.AddThemeStyleboxOverride("pressed", empty);
+        btn.AddThemeStyleboxOverride("disabled", empty);
+        btn.AddThemeStyleboxOverride("focus", empty);
+
         btn.Pressed += onPressed;
         AddChild(btn);
         return btn;
@@ -165,47 +156,45 @@ public partial class BattleHud : Control
             view = new Vector2(1920.0f, 1080.0f);
         }
 
-        int cardCount = _cardButtons.Count;
-        const float cardW = 205.0f;
+        // Bottom-center: Slot 0 (Main Cannon) + gap + Slots 1..4 (Hand)
+        const float cardW = 194.0f;
         const float cardH = 98.0f;
-        const float gap = 18.0f;
-        float totalW = cardCount * cardW + Mathf.Max(0, cardCount - 1) * gap;
-        float startX = (view.X - totalW) * 0.5f;
-        float baseY = view.Y - cardH - 26.0f;
+        const float gap = 14.0f;
+        const float dividerExtraGap = 18.0f;
+        float totalW = MaxCardSlots * cardW + (MaxCardSlots - 1) * gap + dividerExtraGap;
+        float startX = (view.X - totalW) * 0.5f + 22.0f;
+        float baseY = view.Y - cardH - 24.0f;
 
-        for (int i = 0; i < cardCount; i++)
+        for (int i = 0; i < _slotButtons.Count; i++)
         {
-            _cardButtons[i].Position = new Vector2(startX + i * (cardW + gap), baseY);
-            _cardButtons[i].Size = new Vector2(cardW, cardH);
+            float extra = i >= 1 ? dividerExtraGap : 0.0f;
+            _slotButtons[i].Position = new Vector2(startX + i * (cardW + gap) + extra, baseY);
+            _slotButtons[i].Size = new Vector2(cardW, cardH);
         }
 
         if (_endTurnButton != null && IsInstanceValid(_endTurnButton))
         {
-            _endTurnButton.Position = new Vector2(view.X - 188.0f, view.Y - 148.0f);
-            _endTurnButton.Size = new Vector2(148.0f, 132.0f);
+            _endTurnButton.Position = new Vector2(view.X - 182.0f, view.Y - 146.0f);
+            _endTurnButton.Size = new Vector2(146.0f, 130.0f);
+        }
+
+        if (_deckToggleButton != null && IsInstanceValid(_deckToggleButton))
+        {
+            _deckToggleButton.Position = new Vector2(284.0f, view.Y - 98.0f);
+            _deckToggleButton.Size = new Vector2(150.0f, 54.0f);
         }
 
         if (_volDownButton != null && _volUpButton != null && _muteButton != null)
         {
-            const float vx = 388.0f;
-            const float vy = 22.0f;
+            const float vx = 420.0f;
+            const float vy = 20.0f;
             _muteButton.Position = new Vector2(vx, vy);
-            _muteButton.Size = new Vector2(88.0f, 28.0f);
-            _volDownButton.Position = new Vector2(vx + 94.0f, vy);
-            _volDownButton.Size = new Vector2(28.0f, 28.0f);
-            _volUpButton.Position = new Vector2(vx + 126.0f, vy);
-            _volUpButton.Size = new Vector2(28.0f, 28.0f);
+            _muteButton.Size = new Vector2(86.0f, 26.0f);
+            _volDownButton.Position = new Vector2(vx + 92.0f, vy);
+            _volDownButton.Size = new Vector2(26.0f, 26.0f);
+            _volUpButton.Position = new Vector2(vx + 122.0f, vy);
+            _volUpButton.Size = new Vector2(26.0f, 26.0f);
         }
-    }
-
-    private static void ApplyTransparentButtonStyle(Button btn)
-    {
-        var empty = new StyleBoxEmpty();
-        btn.AddThemeStyleboxOverride("normal", empty);
-        btn.AddThemeStyleboxOverride("hover", empty);
-        btn.AddThemeStyleboxOverride("pressed", empty);
-        btn.AddThemeStyleboxOverride("disabled", empty);
-        btn.AddThemeStyleboxOverride("focus", empty);
     }
 
     private void RefreshButtons()
@@ -216,13 +205,15 @@ public partial class BattleHud : Control
         }
 
         bool isPlayerTurn = _battleManager.Phase == BattlePhase.PlayerTurn;
-        IReadOnlyList<CardData> deck = _battleManager.CardResolver.Deck;
+        IReadOnlyList<CardData> hand = _battleManager.Deck.Hand;
 
-        for (int i = 0; i < _cardButtons.Count && i < deck.Count; i++)
+        for (int slot = 0; slot < _slotButtons.Count; slot++)
         {
-            CardData card = deck[i];
-            bool canPlay = isPlayerTurn && _battleManager.CardResolver.IsCardAvailable(card, _battleManager.CurrentAp, out _);
-            _cardButtons[i].Disabled = !canPlay;
+            CardData? card = GetCardForSlot(slot, hand);
+            bool visible = card != null;
+            _slotButtons[slot].Visible = visible;
+            _slotButtons[slot].Disabled = !visible || !isPlayerTurn ||
+                !_battleManager.CardResolver.IsCardAvailable(card!, _battleManager.CurrentAp, out _);
         }
 
         if (_endTurnButton != null && IsInstanceValid(_endTurnButton))
@@ -231,6 +222,22 @@ public partial class BattleHud : Control
         }
 
         QueueRedraw();
+    }
+
+    private CardData? GetCardForSlot(int slotIndex, IReadOnlyList<CardData> hand)
+    {
+        if (_battleManager == null)
+        {
+            return null;
+        }
+
+        if (slotIndex == 0)
+        {
+            return _battleManager.Deck.PermanentWeapon;
+        }
+
+        int handIdx = slotIndex - 1;
+        return handIdx >= 0 && handIdx < hand.Count ? hand[handIdx] : null;
     }
 
     public override void _Draw()
@@ -247,13 +254,18 @@ public partial class BattleHud : Control
         }
 
         DrawTopPlayerStatus();
-        DrawTopAudioControls();
+        DrawTopAudioAndRelics();
         DrawTopWindRuler(view);
         DrawTopEnemySummary(view);
         DrawNoticeRibbon(view);
-        DrawBottomLeftApInkDrops(view);
+        DrawBottomLeftApAndDeck(view);
         DrawBottomCenterCardNotes();
         DrawBottomRightEndTurnStamp();
+
+        if (_showDeckPanel)
+        {
+            DrawDeckInspectorPopup(view);
+        }
     }
 
     private void DrawTopPlayerStatus()
@@ -270,26 +282,26 @@ public partial class BattleHud : Control
         Color red = _config.CorrectionRedColor;
         Color pencil = _config.PencilGrayColor;
 
-        const float x = 32.0f;
-        const float y = 18.0f;
+        const float x = 30.0f;
+        const float y = 16.0f;
         const float barW = 240.0f;
-        const float barH = 14.0f;
+        const float barH = 13.0f;
 
         if (font != null)
         {
-            DrawString(font, new Vector2(x, y + 18.0f), $"SV-01 矮胖虎   {player.CurrentHp}/{player.MaxHp}", HorizontalAlignment.Left, -1.0f, 18, blue);
+            DrawString(font, new Vector2(x, y + 16.0f), $"SV-01 矮胖虎  {player.CurrentHp}/{player.MaxHp}   ·  {_battleManager.Run.GetStageTitle()}", HorizontalAlignment.Left, -1.0f, 16, blue);
         }
 
         float ratio = player.MaxHp > 0 ? Mathf.Clamp((float)player.CurrentHp / player.MaxHp, 0.0f, 1.0f) : 0.0f;
-        var barRect = new Rect2(x, y + 26.0f, barW, barH);
-        DrawRect(new Rect2(x, y + 26.0f, barW * ratio, barH), new Color(blue.R, blue.G, blue.B, 0.78f), true);
-        DrawRect(barRect, ink, false, 2.0f);
+        DrawRect(new Rect2(x, y + 23.0f, barW * ratio, barH), new Color(blue.R, blue.G, blue.B, 0.78f), true);
+        DrawRect(new Rect2(x, y + 23.0f, barW, barH), ink, false, 1.9f);
 
         string phaseText = _battleManager.Phase switch
         {
             BattlePhase.PlayerTurn => "玩家回合",
             BattlePhase.ProjectileInFlight => "彈道結算中...",
             BattlePhase.EnemyTurn => "敵軍回合...",
+            BattlePhase.StageReward => "關卡獎勵批改",
             BattlePhase.BattleEnded => "作戰結束",
             _ => string.Empty
         };
@@ -297,52 +309,87 @@ public partial class BattleHud : Control
         Color phaseColor = _battleManager.Phase == BattlePhase.EnemyTurn ? red : ink;
         if (font != null)
         {
-            string subLine = $"第 {_battleManager.TurnNumber} 回合 · {phaseText}   |   可移動 {Mathf.RoundToInt(player.RemainingTurnMovePx)}px";
-            DrawString(font, new Vector2(x, y + 58.0f), subLine, HorizontalAlignment.Left, -1.0f, 13, phaseColor);
+            DrawString(font, new Vector2(x, y + 54.0f), $"第 {_battleManager.TurnNumber} 回合 · {phaseText}   |   可移動 {Mathf.RoundToInt(player.RemainingTurnMovePx)}px", HorizontalAlignment.Left, -1.0f, 13, phaseColor);
         }
 
-        DrawLine(new Vector2(x, y + 66.0f), new Vector2(x + 340.0f, y + 66.0f), new Color(pencil.R, pencil.G, pencil.B, 0.45f), 1.2f, true);
+        DrawLine(new Vector2(x, y + 61.0f), new Vector2(x + 368.0f, y + 61.0f), new Color(pencil.R, pencil.G, pencil.B, 0.45f), 1.2f, true);
 
-        // Last-shot calibration readout (angle & power) + live aim/charge comparison
         if (font != null)
         {
             string lastStr = player.HasLastShot
-                ? $"上次發射：{Mathf.RoundToInt(player.LastShotAngleDeg)}°  /  力道 {Mathf.RoundToInt(player.LastShotPowerRatio * 100.0f)}%"
+                ? $"上次發射：{Mathf.RoundToInt(player.LastShotAngleDeg)}° / {Mathf.RoundToInt(player.LastShotPowerRatio * 100.0f)}%"
                 : "上次發射：尚未開火";
             string liveStr = player.IsCharging
-                ? $"目前：{Mathf.RoundToInt(player.ElevationDeg)}°  /  蓄力 {Mathf.RoundToInt(player.ChargeRatio * 100.0f)}%"
+                ? $"目前：{Mathf.RoundToInt(player.ElevationDeg)}° / 蓄力 {Mathf.RoundToInt(player.ChargeRatio * 100.0f)}%"
                 : $"目前仰角：{Mathf.RoundToInt(player.ElevationDeg)}°";
 
-            DrawString(font, new Vector2(x, y + 86.0f), lastStr, HorizontalAlignment.Left, -1.0f, 14, pencil);
-            DrawString(font, new Vector2(x + 218.0f, y + 86.0f), liveStr, HorizontalAlignment.Left, -1.0f, 14, player.ElevationDeg >= _config.HighArcThresholdDeg ? red : blue);
+            float highArcDeg = _battleManager.Relics.GetEffectiveHighArcThresholdDeg(_config);
+            DrawString(font, new Vector2(x, y + 80.0f), lastStr, HorizontalAlignment.Left, -1.0f, 13, pencil);
+            DrawString(font, new Vector2(x + 196.0f, y + 80.0f), liveStr, HorizontalAlignment.Left, -1.0f, 13, player.ElevationDeg >= highArcDeg ? red : blue);
 
-            if (_battleManager.CardResolver.ProtractorActiveThisTurn && _battleManager.Phase == BattlePhase.PlayerTurn)
+            // Active turn buff ribbon
+            var buffs = new List<string>();
+            if (_battleManager.CardResolver.ProtractorActiveThisTurn)
             {
-                DrawString(font, new Vector2(x, y + 106.0f), "▲ 量角器啟用中：砲彈越過最高點（紅線下墜段）命中敵軍觸發 1.5x 暴擊！", HorizontalAlignment.Left, -1.0f, 13, red);
+                float critX = _battleManager.Relics.GetEffectiveCritMultiplier(_config);
+                buffs.Add($"▲ 量角器（紅線下墜 {critX:0.##}x）");
+            }
+            if (_battleManager.CardResolver.IgnoreWindNextShot)
+            {
+                buffs.Add("◎ 定風針（下發無風）");
+            }
+            if (_battleManager.CardResolver.DoubleFireNextShot)
+            {
+                buffs.Add("×2 雙倍連射");
+            }
+
+            if (buffs.Count > 0 && _battleManager.Phase == BattlePhase.PlayerTurn)
+            {
+                DrawString(font, new Vector2(x, y + 100.0f), string.Join("   ", buffs), HorizontalAlignment.Left, -1.0f, 13, red);
             }
         }
     }
 
-    private void DrawTopAudioControls()
+    private void DrawTopAudioAndRelics()
     {
-        if (_battleManager?.Audio == null || _muteButton == null || _volDownButton == null || _volUpButton == null)
+        if (_battleManager == null)
         {
             return;
         }
 
-        AudioManager audio = _battleManager.Audio;
         Font? font = ThemeDB.FallbackFont;
         Color ink = _config.InkBlackColor;
         Color blue = _config.PenBlueColor;
         Color red = _config.CorrectionRedColor;
         Color pencil = _config.PencilGrayColor;
 
-        int pct = Mathf.RoundToInt(audio.MasterVolumeLinear * 100.0f);
-        bool muted = audio.IsMuted || pct <= 0;
+        if (_battleManager.Audio != null && _muteButton != null && _volDownButton != null && _volUpButton != null)
+        {
+            AudioManager audio = _battleManager.Audio;
+            int pct = Mathf.RoundToInt(audio.MasterVolumeLinear * 100.0f);
+            bool muted = audio.IsMuted || pct <= 0;
+            DrawSketchMiniButton(_muteButton, muted ? "SFX 靜音" : $"SFX {pct}%", muted ? red : blue, ink, font);
+            DrawSketchMiniButton(_volDownButton, "-", ink, pencil, font);
+            DrawSketchMiniButton(_volUpButton, "+", ink, pencil, font);
+        }
 
-        DrawSketchMiniButton(_muteButton, muted ? "SFX 靜音" : $"SFX {pct}%", muted ? red : blue, ink, font);
-        DrawSketchMiniButton(_volDownButton, "-", ink, pencil, font);
-        DrawSketchMiniButton(_volUpButton, "+", ink, pencil, font);
+        // Owned Drafting-Tool Relics strip right below audio buttons
+        IReadOnlyList<RelicData> relics = _battleManager.Relics.OwnedRelics;
+        if (font != null && relics.Count > 0)
+        {
+            float rx = 420.0f;
+            const float ry = 54.0f;
+            foreach (RelicData relic in relics)
+            {
+                string tag = $"{relic.IconGlyph} {relic.DisplayName}";
+                float pillW = 104.0f;
+                var pill = new Rect2(rx, ry, pillW, 24.0f);
+                DrawRect(pill, new Color(0.99f, 0.975f, 0.94f, 0.80f), true);
+                DrawRect(pill, relic.AccentColor, false, 1.4f);
+                DrawString(font, pill.Position + new Vector2(0.0f, 17.0f), tag, HorizontalAlignment.Center, pillW, 11, relic.AccentColor);
+                rx += pillW + 8.0f;
+            }
+        }
     }
 
     private void DrawSketchMiniButton(Button btn, string label, Color textColor, Color borderColor, Font? font)
@@ -356,7 +403,7 @@ public partial class BattleHud : Control
 
         if (font != null)
         {
-            DrawString(font, rect.Position + new Vector2(0.0f, 19.0f), label, HorizontalAlignment.Center, rect.Size.X, 12, textColor);
+            DrawString(font, rect.Position + new Vector2(0.0f, 18.0f), label, HorizontalAlignment.Center, rect.Size.X, 12, textColor);
         }
     }
 
@@ -375,22 +422,19 @@ public partial class BattleHud : Control
 
         float centerX = view.X * 0.5f;
         float rulerY = 48.0f;
-        float halfW = 190.0f;
-        float wind = _battleManager.CurrentWind;
+        float halfW = 180.0f;
+        bool windIgnored = _battleManager.CardResolver.IgnoreWindNextShot && _battleManager.Phase == BattlePhase.PlayerTurn;
+        float wind = windIgnored ? 0.0f : _battleManager.CurrentWind;
         float maxWind = Mathf.Max(0.5f, _config.WindMax);
         float normWind = Mathf.Clamp(wind / maxWind, -1.0f, 1.0f);
 
-        Color windCol = Mathf.Abs(wind) >= 3.5f ? red : blue;
+        Color windCol = windIgnored ? pencil : (Mathf.Abs(wind) >= 3.5f ? red : blue);
         if (font != null)
         {
-            DrawString(
-                font,
-                new Vector2(centerX - 160.0f, 32.0f),
-                $"WIND   {BattleManager.FormatWindText(wind)}",
-                HorizontalAlignment.Center,
-                320.0f,
-                20,
-                windCol);
+            string label = windIgnored
+                ? "WIND  0.0（定風針生效）"
+                : $"WIND   {BattleManager.FormatWindText(wind)}";
+            DrawString(font, new Vector2(centerX - 180.0f, 32.0f), label, HorizontalAlignment.Center, 360.0f, 19, windCol);
         }
 
         DrawLine(new Vector2(centerX - halfW, rulerY), new Vector2(centerX + halfW, rulerY), ink, 2.0f, true);
@@ -422,7 +466,7 @@ public partial class BattleHud : Control
         }
         else
         {
-            DrawCircle(new Vector2(centerX, rulerY), 4.0f, blue);
+            DrawCircle(new Vector2(centerX, rulerY), 4.0f, windCol);
         }
     }
 
@@ -442,24 +486,24 @@ public partial class BattleHud : Control
         Color red = _config.CorrectionRedColor;
         Color pencil = _config.PencilGrayColor;
 
-        float xRight = view.X - 32.0f;
-        float y = 34.0f;
+        float xRight = view.X - 30.0f;
+        float y = 32.0f;
 
         foreach (EnemyTankAI enemy in _battleManager.Enemies)
         {
             string line = enemy.IsDead
                 ? $"✕ {enemy.UnitName} 已摧毀"
                 : $"{enemy.UnitName}  {enemy.CurrentHp}/{enemy.MaxHp}";
-            DrawString(font, new Vector2(xRight - 280.0f, y), line, HorizontalAlignment.Right, 280.0f, 15, enemy.IsDead ? pencil : red);
-            y += 22.0f;
+            DrawString(font, new Vector2(xRight - 300.0f, y), line, HorizontalAlignment.Right, 300.0f, 15, enemy.IsDead ? pencil : red);
+            y += 20.0f;
         }
 
         DrawString(
             font,
-            new Vector2(xRight - 420.0f, y + 6.0f),
-            "[1-4] 選牌 · [A/D] 移動 · [W/S/鼠] 瞄準 · [Space/左鍵] 蓄力 · [右鍵/Esc] 取消",
+            new Vector2(xRight - 430.0f, y + 6.0f),
+            "[1]主砲 · [2-5]手牌 · [A/D]移動 · [W/S/鼠]瞄準 · [Space/左鍵]蓄力 · [右鍵/Esc]取消",
             HorizontalAlignment.Right,
-            420.0f,
+            430.0f,
             11,
             pencil);
     }
@@ -473,7 +517,7 @@ public partial class BattleHud : Control
         }
 
         float alpha = _noticeTimer > 0.0f ? Mathf.Clamp(_noticeTimer / 0.6f, 0.35f, 1.0f) : 0.72f;
-        bool highlight = _noticeText.Contains("Q.E.D.") || _noticeText.Contains("漂亮") || _noticeText.Contains("AP 已歸零");
+        bool highlight = _noticeText.Contains("Q.E.D.") || _noticeText.Contains("漂亮") || _noticeText.Contains("AP 已歸零") || _noticeText.Contains("BOSS");
         Color col = highlight ? _config.CorrectionRedColor : _config.InkBlackColor;
 
         DrawString(
@@ -486,7 +530,7 @@ public partial class BattleHud : Control
             new Color(col.R, col.G, col.B, alpha));
     }
 
-    private void DrawBottomLeftApInkDrops(Vector2 view)
+    private void DrawBottomLeftApAndDeck(Vector2 view)
     {
         if (_battleManager == null)
         {
@@ -494,7 +538,7 @@ public partial class BattleHud : Control
         }
 
         int currentAp = _battleManager.CurrentAp;
-        int maxAp = _battleManager.MaxApPerTurn;
+        int maxAp = Mathf.Max(_battleManager.CurrentMaxApThisTurn, currentAp);
         CardData? loaded = _battleManager.CardResolver.LoadedAmmoCard;
         int pendingCost = (_battleManager.Phase == BattlePhase.PlayerTurn && loaded != null && currentAp >= loaded.ApCost)
             ? loaded.ApCost
@@ -504,9 +548,9 @@ public partial class BattleHud : Control
         Color ink = _config.InkBlackColor;
         Color pencil = _config.PencilGrayColor;
 
-        const float baseX = 72.0f;
-        float centerY = view.Y - 86.0f;
-        const float spacing = 54.0f;
+        const float baseX = 56.0f;
+        float centerY = view.Y - 82.0f;
+        float spacing = maxAp > 3 ? 46.0f : 52.0f;
         float pulse = 0.5f + 0.5f * Mathf.Sin(_animTime * 6.5f);
 
         for (int i = 0; i < maxAp; i++)
@@ -514,7 +558,6 @@ public partial class BattleHud : Control
             Vector2 center = new Vector2(baseX + i * spacing, centerY);
             bool filled = i < currentAp;
             bool willSpend = filled && i >= (currentAp - pendingCost);
-
             DrawInkDropShape(center, filled, willSpend, pulse, blue, ink, pencil);
         }
 
@@ -524,7 +567,21 @@ public partial class BattleHud : Control
             string label = pendingCost > 0
                 ? $"AP  {currentAp}/{maxAp}（待發 -{pendingCost}）"
                 : $"AP  {currentAp}/{maxAp}";
-            DrawString(font, new Vector2(baseX - 24.0f, centerY + 42.0f), label, HorizontalAlignment.Left, -1.0f, 15, blue);
+            DrawString(font, new Vector2(baseX - 20.0f, centerY + 42.0f), label, HorizontalAlignment.Left, -1.0f, 14, blue);
+        }
+
+        // Clickable Draw/Discard pile badge
+        if (_deckToggleButton != null && IsInstanceValid(_deckToggleButton))
+        {
+            Rect2 deckRect = new Rect2(_deckToggleButton.Position, _deckToggleButton.Size);
+            bool hovered = _deckToggleButton.IsHovered();
+            DrawRect(deckRect, new Color(0.985f, 0.972f, 0.938f, _showDeckPanel || hovered ? 0.92f : 0.78f), true);
+            DrawRect(deckRect, _showDeckPanel ? blue : ink, false, _showDeckPanel ? 2.4f : 1.5f);
+            if (font != null)
+            {
+                DrawString(font, deckRect.Position + new Vector2(0.0f, 22.0f), $"牌庫 {_battleManager.Deck.DrawPile.Count}  ｜  棄牌 {_battleManager.Deck.DiscardPile.Count}", HorizontalAlignment.Center, deckRect.Size.X, 13, ink);
+                DrawString(font, deckRect.Position + new Vector2(0.0f, 42.0f), _showDeckPanel ? "▲ 收合牌庫" : "▼ 檢視牌庫", HorizontalAlignment.Center, deckRect.Size.X, 11, blue);
+            }
         }
     }
 
@@ -539,22 +596,22 @@ public partial class BattleHud : Control
     {
         Vector2[] drop =
         {
-            center + new Vector2(0.0f, -22.0f),
-            center + new Vector2(11.0f, -4.0f),
-            center + new Vector2(15.0f, 6.0f),
-            center + new Vector2(12.0f, 15.0f),
-            center + new Vector2(5.0f, 20.0f),
-            center + new Vector2(-5.0f, 20.0f),
-            center + new Vector2(-12.0f, 15.0f),
-            center + new Vector2(-15.0f, 6.0f),
-            center + new Vector2(-11.0f, -4.0f)
+            center + new Vector2(0.0f, -20.0f),
+            center + new Vector2(10.0f, -3.0f),
+            center + new Vector2(14.0f, 6.0f),
+            center + new Vector2(11.0f, 14.0f),
+            center + new Vector2(4.0f, 18.0f),
+            center + new Vector2(-4.0f, 18.0f),
+            center + new Vector2(-11.0f, 14.0f),
+            center + new Vector2(-14.0f, 6.0f),
+            center + new Vector2(-10.0f, -3.0f)
         };
 
         if (filled)
         {
             float fillAlpha = blinkingPending ? Mathf.Lerp(0.32f, 0.92f, pulse) : 0.92f;
             DrawColoredPolygon(drop, new Color(blue.R, blue.G, blue.B, fillAlpha));
-            DrawCircle(center + new Vector2(-4.5f, 5.0f), 3.0f, new Color(0.97f, 0.95f, 0.91f, fillAlpha * 0.8f));
+            DrawCircle(center + new Vector2(-4.0f, 4.5f), 2.8f, new Color(0.97f, 0.95f, 0.91f, fillAlpha * 0.8f));
         }
 
         Vector2[] closed = new Vector2[drop.Length + 1];
@@ -564,12 +621,12 @@ public partial class BattleHud : Control
         }
         closed[drop.Length] = drop[0];
 
-        DrawPolyline(closed, filled ? ink : pencil, filled ? 2.2f : 1.6f, true);
+        DrawPolyline(closed, filled ? ink : pencil, filled ? 2.1f : 1.5f, true);
 
         if (blinkingPending)
         {
             Color dashCol = new Color(blue.R, blue.G, blue.B, Mathf.Lerp(0.35f, 1.0f, pulse));
-            DrawDashedCircle(center + new Vector2(0.0f, 2.0f), 22.5f, 10, dashCol, 2.2f);
+            DrawDashedCircle(center + new Vector2(0.0f, 2.0f), 20.5f, 10, dashCol, 2.1f);
         }
     }
 
@@ -581,40 +638,60 @@ public partial class BattleHud : Control
         }
 
         Font? font = ThemeDB.FallbackFont;
-        IReadOnlyList<CardData> deck = _battleManager.CardResolver.Deck;
-        CardData? loaded = _battleManager.CardResolver.LoadedAmmoCard;
+        IReadOnlyList<CardData> hand = _battleManager.Deck.Hand;
+        int loadedHandIndex = _battleManager.CardResolver.LoadedHandIndex;
         bool isPlayerTurn = _battleManager.Phase == BattlePhase.PlayerTurn;
 
-        Color paperFill = new Color(0.985f, 0.970f, 0.935f, 0.86f);
+        Color paperFill = new Color(0.985f, 0.970f, 0.935f, 0.88f);
         Color ink = _config.InkBlackColor;
         Color pencil = _config.PencilGrayColor;
 
-        for (int i = 0; i < _cardButtons.Count && i < deck.Count; i++)
+        // Pencil vertical divider between permanent Main Cannon [1] and cycling Hand [2..5]
+        if (_slotButtons.Count >= 2)
         {
-            CardData card = deck[i];
-            Button btn = _cardButtons[i];
+            float divX = (_slotButtons[0].Position.X + _slotButtons[0].Size.X + _slotButtons[1].Position.X) * 0.5f;
+            float divY = _slotButtons[0].Position.Y;
+            DrawLine(new Vector2(divX, divY + 8.0f), new Vector2(divX, divY + 90.0f), new Color(pencil.R, pencil.G, pencil.B, 0.55f), 1.6f, true);
+        }
 
-            bool isSelectedAmmo = card.Kind == CardKind.Ammo && loaded == card;
-            bool isProtractorActive = card.SpecialEffect == CardSpecialEffect.Protractor && _battleManager.CardResolver.ProtractorActiveThisTurn;
+        for (int slot = 0; slot < _slotButtons.Count; slot++)
+        {
+            CardData? card = GetCardForSlot(slot, hand);
+            Button btn = _slotButtons[slot];
+            if (card == null)
+            {
+                // Empty hand slot outline
+                if (slot >= 1)
+                {
+                    Rect2 emptyRect = new Rect2(btn.Position, btn.Size);
+                    DrawRect(emptyRect, new Color(pencil.R, pencil.G, pencil.B, 0.25f), false, 1.2f);
+                }
+                continue;
+            }
+
+            bool isSelectedAmmo = (slot == 0 && loadedHandIndex == -1) || (slot >= 1 && loadedHandIndex == slot - 1);
             bool isAvailable = isPlayerTurn && _battleManager.CardResolver.IsCardAvailable(card, _battleManager.CurrentAp, out _);
             bool isHovered = btn.IsHovered() && isAvailable;
 
             float liftY = isSelectedAmmo ? -11.0f : (isHovered ? -5.0f : 0.0f);
             Rect2 rect = new Rect2(btn.Position + new Vector2(0.0f, liftY), btn.Size);
 
-            float cardAlpha = (isAvailable || isSelectedAmmo || isProtractorActive) ? 1.0f : 0.52f;
+            float cardAlpha = (isAvailable || isSelectedAmmo) ? 1.0f : 0.52f;
             DrawRect(rect, new Color(paperFill.R, paperFill.G, paperFill.B, paperFill.A * cardAlpha), true);
 
-            // Translucent masking-tape tab at top center
+            // Top masking-tape tab (blue pin for permanent Main Cannon, paper tape for hand cards)
             var tapeRect = new Rect2(rect.Position.X + rect.Size.X * 0.5f - 22.0f, rect.Position.Y - 6.0f, 44.0f, 11.0f);
-            DrawRect(tapeRect, new Color(0.84f, 0.80f, 0.70f, 0.65f * cardAlpha), true);
+            Color tapeColor = slot == 0
+                ? new Color(_config.PenBlueColor.R, _config.PenBlueColor.G, _config.PenBlueColor.B, 0.55f)
+                : new Color(0.84f, 0.80f, 0.70f, 0.65f * cardAlpha);
+            DrawRect(tapeRect, tapeColor, true);
 
             Color accent = card.AccentColor;
-            Color borderColor = (isSelectedAmmo || isProtractorActive) ? accent : (isAvailable ? ink : pencil);
-            float borderWidth = (isSelectedAmmo || isProtractorActive) ? 3.0f : 1.8f;
+            Color borderColor = isSelectedAmmo ? accent : (isAvailable ? ink : pencil);
+            float borderWidth = isSelectedAmmo ? 3.0f : 1.8f;
             DrawRect(rect, borderColor, false, borderWidth);
 
-            if (isSelectedAmmo || isProtractorActive)
+            if (isSelectedAmmo)
             {
                 DrawRect(rect.Grow(-4.0f), new Color(accent.R, accent.G, accent.B, 0.45f), false, 1.2f);
             }
@@ -624,12 +701,12 @@ public partial class BattleHud : Control
                 continue;
             }
 
-            Color titleColor = (isAvailable || isSelectedAmmo || isProtractorActive) ? accent : pencil;
-            Color bodyColor = (isAvailable || isSelectedAmmo || isProtractorActive) ? ink : pencil;
+            Color titleColor = (isAvailable || isSelectedAmmo) ? accent : pencil;
+            Color bodyColor = (isAvailable || isSelectedAmmo) ? ink : pencil;
 
-            DrawString(font, rect.Position + new Vector2(10.0f, 22.0f), $"[{i + 1}] {card.ShortTag}", HorizontalAlignment.Left, -1.0f, 12, pencil);
-            DrawString(font, rect.Position + new Vector2(120.0f, 22.0f), $"{card.ApCost} AP", HorizontalAlignment.Right, 75.0f, 14, titleColor);
-            DrawString(font, rect.Position + new Vector2(10.0f, 49.0f), card.DisplayName, HorizontalAlignment.Left, rect.Size.X - 20.0f, 18, titleColor);
+            DrawString(font, rect.Position + new Vector2(10.0f, 22.0f), $"[{slot + 1}] {card.ShortTag}", HorizontalAlignment.Left, -1.0f, 11, pencil);
+            DrawString(font, rect.Position + new Vector2(114.0f, 22.0f), $"{card.ApCost} AP", HorizontalAlignment.Right, 70.0f, 14, titleColor);
+            DrawString(font, rect.Position + new Vector2(10.0f, 49.0f), card.DisplayName, HorizontalAlignment.Left, rect.Size.X - 20.0f, 17, titleColor);
 
             DrawLine(
                 rect.Position + new Vector2(10.0f, 58.0f),
@@ -638,10 +715,8 @@ public partial class BattleHud : Control
                 1.0f,
                 true);
 
-            string footer = isProtractorActive ? "✓ 本回合已啟用" :
-                            isSelectedAmmo ? $"▶ {card.Description}" :
-                            card.Description;
-            DrawString(font, rect.Position + new Vector2(10.0f, 80.0f), footer, HorizontalAlignment.Left, rect.Size.X - 20.0f, 12, isProtractorActive ? _config.CorrectionRedColor : bodyColor);
+            string footer = isSelectedAmmo ? $"▶ {card.Description}" : card.Description;
+            DrawString(font, rect.Position + new Vector2(10.0f, 80.0f), footer, HorizontalAlignment.Left, rect.Size.X - 20.0f, 11, bodyColor);
         }
     }
 
@@ -662,7 +737,7 @@ public partial class BattleHud : Control
 
         Vector2 center = _endTurnButton.Position + _endTurnButton.Size * 0.5f;
         float pulseScale = shouldPulse ? (1.0f + 0.055f * Mathf.Sin(_animTime * 5.5f)) : (hovered ? 1.04f : 1.0f);
-        float radius = 56.0f * pulseScale;
+        float radius = 55.0f * pulseScale;
 
         float washAlpha = hovered ? 0.18f : (shouldPulse ? 0.14f : 0.07f);
         DrawCircle(center, radius, new Color(stampCol.R, stampCol.G, stampCol.B, isPlayerTurn ? washAlpha : 0.03f));
@@ -673,8 +748,55 @@ public partial class BattleHud : Control
         Font? font = ThemeDB.FallbackFont;
         if (font != null)
         {
-            DrawString(font, center + new Vector2(-50.0f, 4.0f), "結束回合", HorizontalAlignment.Center, 100.0f, 20, stampCol);
+            DrawString(font, center + new Vector2(-50.0f, 4.0f), "結束回合", HorizontalAlignment.Center, 100.0f, 19, stampCol);
             DrawString(font, center + new Vector2(-50.0f, 24.0f), shouldPulse ? "AP 歸零!" : "END TURN", HorizontalAlignment.Center, 100.0f, 11, stampCol);
+        }
+    }
+
+    private void DrawDeckInspectorPopup(Vector2 view)
+    {
+        if (_battleManager == null)
+        {
+            return;
+        }
+
+        Font? font = ThemeDB.FallbackFont;
+        if (font == null)
+        {
+            return;
+        }
+
+        Color blue = _config.PenBlueColor;
+        Color ink = _config.InkBlackColor;
+        Color pencil = _config.PencilGrayColor;
+
+        var panel = new Rect2(44.0f, view.Y - 410.0f, 420.0f, 286.0f);
+        DrawRect(panel, new Color(0.99f, 0.978f, 0.948f, 0.95f), true);
+        DrawRect(panel, blue, false, 2.2f);
+
+        DrawString(font, panel.Position + new Vector2(14.0f, 26.0f), $"目前總牌庫（{_battleManager.Deck.MasterDeck.Count} 張）", HorizontalAlignment.Left, -1.0f, 16, blue);
+        DrawLine(panel.Position + new Vector2(12.0f, 34.0f), panel.Position + new Vector2(panel.Size.X - 12.0f, 34.0f), new Color(pencil.R, pencil.G, pencil.B, 0.5f), 1.0f, true);
+
+        // Left column: Draw Pile
+        DrawString(font, panel.Position + new Vector2(14.0f, 54.0f), $"抽牌堆 ({_battleManager.Deck.DrawPile.Count})", HorizontalAlignment.Left, -1.0f, 13, ink);
+        float ly = panel.Position.Y + 74.0f;
+        foreach (CardData c in _battleManager.Deck.DrawPile)
+        {
+            if (ly > panel.End.Y - 12.0f) break;
+            DrawString(font, new Vector2(panel.Position.X + 16.0f, ly), $"• {c.DisplayName} ({c.ApCost}AP)", HorizontalAlignment.Left, 190.0f, 12, c.AccentColor);
+            ly += 19.0f;
+        }
+
+        // Right column: Discard Pile
+        float rightX = panel.Position.X + 216.0f;
+        DrawLine(new Vector2(rightX - 10.0f, panel.Position.Y + 42.0f), new Vector2(rightX - 10.0f, panel.End.Y - 12.0f), new Color(pencil.R, pencil.G, pencil.B, 0.4f), 1.0f, true);
+        DrawString(font, new Vector2(rightX, panel.Position.Y + 54.0f), $"棄牌堆 ({_battleManager.Deck.DiscardPile.Count})", HorizontalAlignment.Left, -1.0f, 13, pencil);
+        float ry = panel.Position.Y + 74.0f;
+        foreach (CardData c in _battleManager.Deck.DiscardPile)
+        {
+            if (ry > panel.End.Y - 12.0f) break;
+            DrawString(font, new Vector2(rightX + 2.0f, ry), $"• {c.DisplayName} ({c.ApCost}AP)", HorizontalAlignment.Left, 190.0f, 12, pencil);
+            ry += 19.0f;
         }
     }
 

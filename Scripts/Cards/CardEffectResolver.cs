@@ -5,8 +5,8 @@ using Godot;
 namespace DraftWarfare.Cards;
 
 /// <summary>
-/// Manages Plan A load/cancel card state, per-turn usage caps, Protractor buff,
-/// and impact damage multipliers ([完美解] Q.E.D. 1.5x & High-Arc 2x).
+/// Manages Plan A load/cancel card state on top of DeckManager (permanent Main Cannon + cycling hand),
+/// turn-scoped buffs (Protractor, WindNeedle, DoubleNotes), and impact damage multipliers.
 /// </summary>
 public sealed class CardEffectResolver
 {
@@ -30,37 +30,56 @@ public sealed class CardEffectResolver
         public string CalloutTag { get; }
     }
 
-    private readonly Dictionary<string, int> _usesThisTurn = new();
-    private readonly List<CardData> _deck = new();
-
-    public IReadOnlyList<CardData> Deck => _deck;
-    public CardData? DefaultWeapon { get; private set; }
-    public CardData? LoadedAmmoCard { get; private set; }
-    public bool ProtractorActiveThisTurn { get; private set; }
-
-    public void InitializeDeck(IEnumerable<CardData> cards)
+    public readonly struct ConsumedShotContext
     {
-        _deck.Clear();
-        DefaultWeapon = null;
-
-        foreach (CardData card in cards)
+        public ConsumedShotContext(
+            CardData firedCard,
+            bool ignoreWind,
+            bool doubleFire,
+            bool protractorEligible)
         {
-            _deck.Add(card);
-            if (card.IsDefaultWeapon && DefaultWeapon == null)
-            {
-                DefaultWeapon = card;
-            }
+            FiredCard = firedCard;
+            IgnoreWind = ignoreWind;
+            DoubleFire = doubleFire;
+            ProtractorEligible = protractorEligible;
         }
 
-        DefaultWeapon ??= _deck.Count > 0 ? _deck[0] : null;
-        ResetForNewTurn();
+        public CardData FiredCard { get; }
+        public bool IgnoreWind { get; }
+        public bool DoubleFire { get; }
+        public bool ProtractorEligible { get; }
+    }
+
+    private readonly Dictionary<string, int> _usesThisTurn = new();
+    private DeckManager _deck = new();
+
+    /// <summary>
+    /// -1 means the permanent Main Cannon is loaded; >= 0 indexes into Deck.Hand.
+    /// </summary>
+    public int LoadedHandIndex { get; private set; } = -1;
+    public CardData? DefaultWeapon => _deck.PermanentWeapon;
+    public CardData? LoadedAmmoCard =>
+        LoadedHandIndex >= 0 && LoadedHandIndex < _deck.Hand.Count
+            ? _deck.Hand[LoadedHandIndex]
+            : _deck.PermanentWeapon;
+
+    public bool ProtractorActiveThisTurn { get; private set; }
+    public bool IgnoreWindNextShot { get; private set; }
+    public bool DoubleFireNextShot { get; private set; }
+
+    public void BindDeckManager(DeckManager deckManager)
+    {
+        _deck = deckManager;
+        LoadedHandIndex = -1;
     }
 
     public void ResetForNewTurn()
     {
         _usesThisTurn.Clear();
         ProtractorActiveThisTurn = false;
-        LoadedAmmoCard = DefaultWeapon;
+        IgnoreWindNextShot = false;
+        DoubleFireNextShot = false;
+        LoadedHandIndex = -1;
     }
 
     public int GetUsesThisTurn(CardData card)
@@ -87,18 +106,47 @@ public sealed class CardEffectResolver
     }
 
     /// <summary>
-    /// Plan A interaction:
-    /// - Command cards (e.g. Protractor) execute immediately.
-    /// - Ammo cards enter LoadAim without deducting AP yet; switching is lossless.
+    /// Slot 0 = Permanent Main Cannon; Slot 1..N = current Hand[slotIndex - 1].
+    /// Command cards execute immediately and move to discard pile; Ammo cards load without spending AP (Plan A).
     /// </summary>
-    public bool TrySelectOrUseCard(
-        CardData card,
+    public bool TrySelectOrUseSlot(
+        int slotIndex,
         ref int currentAp,
         out string feedback,
-        out bool executedCommand)
+        out CardSpecialEffect executedCommandEffect,
+        out CardData? executedCard)
     {
-        executedCommand = false;
+        executedCommandEffect = CardSpecialEffect.None;
+        executedCard = null;
 
+        if (slotIndex == 0)
+        {
+            CardData? main = DefaultWeapon;
+            if (main == null)
+            {
+                feedback = "未設定主砲";
+                return false;
+            }
+
+            if (!IsCardAvailable(main, currentAp, out string mainReason))
+            {
+                feedback = mainReason;
+                return false;
+            }
+
+            LoadedHandIndex = -1;
+            feedback = $"已裝填《{main.DisplayName}》（擊發消耗 {main.ApCost} AP）";
+            return true;
+        }
+
+        int handIndex = slotIndex - 1;
+        if (handIndex < 0 || handIndex >= _deck.Hand.Count)
+        {
+            feedback = string.Empty;
+            return false;
+        }
+
+        CardData card = _deck.Hand[handIndex];
         if (!IsCardAvailable(card, currentAp, out string reason))
         {
             feedback = reason;
@@ -109,67 +157,111 @@ public sealed class CardEffectResolver
         {
             currentAp = Mathf.Max(0, currentAp - card.ApCost);
             IncrementUsage(card);
-            executedCommand = true;
+            executedCard = card;
+            executedCommandEffect = card.SpecialEffect;
 
-            if (card.SpecialEffect == CardSpecialEffect.Protractor)
+            // Remove played command card from hand to discard pile, keeping loaded ammo index synced
+            _deck.DiscardHandIndex(handIndex);
+            if (LoadedHandIndex == handIndex)
             {
-                ProtractorActiveThisTurn = true;
-                feedback = "已展開《半圓量角器》：38 步預測 + ▲ Vertex（下墜命中 1.5x）";
+                LoadedHandIndex = -1;
             }
-            else
+            else if (LoadedHandIndex > handIndex)
             {
-                feedback = $"已使用《{card.DisplayName}》";
+                LoadedHandIndex--;
+            }
+
+            switch (card.SpecialEffect)
+            {
+                case CardSpecialEffect.Protractor:
+                    ProtractorActiveThisTurn = true;
+                    feedback = "已展開《半圓量角器》：紅線下墜命中觸發 1.5x 暴擊！";
+                    break;
+
+                case CardSpecialEffect.WindNeedle:
+                    IgnoreWindNextShot = true;
+                    feedback = "已啟動《定風針》：下一發完全無視風力！";
+                    break;
+
+                case CardSpecialEffect.WashiTapeRepair:
+                    feedback = "已使用《紙膠帶修補》：車底補回地形並修復 +14 HP！";
+                    break;
+
+                case CardSpecialEffect.RedrawHand:
+                    LoadedHandIndex = -1;
+                    int redrawn = _deck.DiscardEntireHandAndRedraw(3);
+                    feedback = $"已使用《草稿重算》：重抽 {redrawn} 張新牌！";
+                    break;
+
+                case CardSpecialEffect.DoubleFire:
+                    DoubleFireNextShot = true;
+                    feedback = "已啟動《雙倍筆記》：下一發彈藥自動連射 2 發！";
+                    break;
+
+                default:
+                    feedback = $"已使用《{card.DisplayName}》";
+                    break;
             }
 
             return true;
         }
 
-        // Ammo card: load without spending AP yet
-        LoadedAmmoCard = card;
+        // Ammo card: lossless Plan A load without spending AP yet
+        LoadedHandIndex = handIndex;
         feedback = $"已裝填《{card.DisplayName}》（擊發時消耗 {card.ApCost} AP）";
         return true;
     }
 
     public bool ResetToDefaultWeapon()
     {
-        if (DefaultWeapon == null || LoadedAmmoCard == DefaultWeapon)
+        if (LoadedHandIndex == -1)
         {
             return false;
         }
 
-        LoadedAmmoCard = DefaultWeapon;
+        LoadedHandIndex = -1;
         return true;
     }
 
     public bool CanFireLoadedAmmo(int currentAp, out string reason)
     {
-        if (LoadedAmmoCard == null)
+        CardData? card = LoadedAmmoCard;
+        if (card == null)
         {
             reason = "未裝填彈藥";
             return false;
         }
 
-        return IsCardAvailable(LoadedAmmoCard, currentAp, out reason);
+        return IsCardAvailable(card, currentAp, out reason);
     }
 
-    public bool TryConsumeLoadedAmmoOnFire(ref int currentAp, out CardData? firedCard)
+    public bool TryConsumeLoadedAmmoOnFire(ref int currentAp, out ConsumedShotContext context)
     {
-        firedCard = null;
-        if (LoadedAmmoCard == null || !IsCardAvailable(LoadedAmmoCard, currentAp, out _))
+        CardData? card = LoadedAmmoCard;
+        if (card == null || !IsCardAvailable(card, currentAp, out _))
         {
+            context = default;
             return false;
         }
 
-        firedCard = LoadedAmmoCard;
-        currentAp = Mathf.Max(0, currentAp - firedCard.ApCost);
-        IncrementUsage(firedCard);
+        currentAp = Mathf.Max(0, currentAp - card.ApCost);
+        IncrementUsage(card);
 
-        // If remaining AP cannot afford the currently loaded special ammo, fall back cleanly to Main Cannon
-        if (DefaultWeapon != null && currentAp < LoadedAmmoCard.ApCost)
+        bool ignoreWind = IgnoreWindNextShot;
+        bool doubleFire = DoubleFireNextShot;
+        bool protractor = ProtractorActiveThisTurn;
+
+        IgnoreWindNextShot = false;
+        DoubleFireNextShot = false;
+
+        // If fired from hand (not permanent Main Cannon), discard it to DiscardPile and return to Main Cannon
+        if (LoadedHandIndex >= 0 && LoadedHandIndex < _deck.Hand.Count)
         {
-            LoadedAmmoCard = DefaultWeapon;
+            _deck.DiscardHandIndex(LoadedHandIndex);
+            LoadedHandIndex = -1;
         }
 
+        context = new ConsumedShotContext(card, ignoreWind, doubleFire, protractor);
         return true;
     }
 
@@ -182,12 +274,16 @@ public sealed class CardEffectResolver
         float flightTimeSec,
         bool protractorEligible,
         bool passedApex,
-        GameConfig config)
+        GameConfig config,
+        float? highArcThresholdOverrideDeg = null,
+        float? critMultiplierOverride = null)
     {
         float rawDamage = baseDamage * blastFalloff;
+        float highArcDeg = highArcThresholdOverrideDeg ?? config.HighArcThresholdDeg;
+        float critMult = critMultiplierOverride ?? config.PerfectSolutionCritMultiplier;
 
         bool highArcTriggered = isHighArcCard &&
-            (launchElevationDeg >= config.HighArcThresholdDeg || flightTimeSec >= config.HighArcAirTimeThresholdSec);
+            (launchElevationDeg >= highArcDeg || flightTimeSec >= config.HighArcAirTimeThresholdSec);
         if (highArcTriggered)
         {
             rawDamage *= 2.0f;
@@ -196,7 +292,7 @@ public sealed class CardEffectResolver
         bool perfectSolutionTriggered = isPlayerShotHittingEnemy && protractorEligible && passedApex;
         if (perfectSolutionTriggered)
         {
-            rawDamage *= config.PerfectSolutionCritMultiplier;
+            rawDamage *= critMult;
         }
 
         int finalDamage = Mathf.Max(1, Mathf.RoundToInt(rawDamage));

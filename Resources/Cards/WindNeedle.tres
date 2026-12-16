@@ -1,0 +1,20 @@
+[gd_resource type="Resource" script_class="CardData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Cards/CardData.cs" id="1_card_data"]
+
+[resource]
+script = ExtResource("1_card_data")
+CardId = "wind_needle"
+DisplayName = "定風針"
+ShortTag = "無視風速"
+Description = "下一發不受風力影響"
+Kind = 1
+ApCost = 0
+BaseDamage = 0
+BlastRadius = 0.0
+WindScale = 0.0
+GravityScale = 1.0
+MaxUsesPerTurn = 0
+SpecialEffect = 3
+IsDefaultWeapon = false
+AccentColor = Color(0.113725, 0.356863, 0.619608, 1)

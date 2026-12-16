@@ -7,7 +7,8 @@ namespace DraftWarfare.Combat;
 public enum EnemyArchetype
 {
     HeavyTurret = 0,
-    LightRover = 1
+    LightRover = 1,
+    ExamBoss = 2
 }
 
 /// <summary>
@@ -31,6 +32,7 @@ public partial class EnemyTankAI : TankBase
     [Export] public EnemyArchetype Archetype { get; set; } = EnemyArchetype.HeavyTurret;
     [Export] public int AttackDamage { get; set; } = 15;
     [Export] public float AttackBlastRadius { get; set; } = 32.0f;
+    [Export] public int ShotsPerTurn { get; set; } = 1;
     [Export] public float SpeedErrorFraction { get; set; } = 0.10f;
     [Export] public bool CanRepositionBeforeFire { get; set; } = false;
     [Export] public float MinRepositionDistancePx { get; set; } = 40.0f;
@@ -258,20 +260,29 @@ public partial class EnemyTankAI : TankBase
 
         SetElevationDeg(_aimTargetDeg);
         Vector2 muzzlePos = GetMuzzleGlobalPosition();
-        Vector2 launchVel = BallisticMath.ComputeLaunchVelocity(ElevationDeg, FacingDirection, _plannedLaunchSpeed);
         float firedAngle = ElevationDeg;
 
         _state = ActionState.Idle;
         QueueRedraw();
 
-        EmitSignal(
-            SignalName.EnemyShotFired,
-            this,
-            muzzlePos,
-            launchVel,
-            firedAngle,
-            AttackDamage,
-            AttackBlastRadius);
+        int shots = Mathf.Max(1, ShotsPerTurn);
+        for (int i = 0; i < shots; i++)
+        {
+            float spreadAngle = shots > 1 ? firedAngle + (i == 0 ? -3.0f : 3.0f) : firedAngle;
+            float spreadSpeed = shots > 1
+                ? Mathf.Clamp(_plannedLaunchSpeed * (i == 0 ? 0.96f : 1.04f), Config.MinLaunchSpeed, Config.MaxLaunchSpeed)
+                : _plannedLaunchSpeed;
+            Vector2 launchVel = BallisticMath.ComputeLaunchVelocity(spreadAngle, FacingDirection, spreadSpeed);
+
+            EmitSignal(
+                SignalName.EnemyShotFired,
+                this,
+                muzzlePos + new Vector2(0.0f, i * -6.0f),
+                launchVel,
+                spreadAngle,
+                AttackDamage,
+                AttackBlastRadius);
+        }
     }
 
     /// <summary>
@@ -386,7 +397,11 @@ public partial class EnemyTankAI : TankBase
 
     public override void _Draw()
     {
-        if (Archetype == EnemyArchetype.HeavyTurret)
+        if (Archetype == EnemyArchetype.ExamBoss)
+        {
+            DrawExamBossVisual();
+        }
+        else if (Archetype == EnemyArchetype.HeavyTurret)
         {
             DrawHeavyTurretVisual();
         }
@@ -412,6 +427,65 @@ public partial class EnemyTankAI : TankBase
                     CorrectionRedColor);
             }
         }
+    }
+
+    private void DrawExamBossVisual()
+    {
+        Color tint = CorrectionRedColor;
+        Color fillWash = new Color(tint.R, tint.G, tint.B, IsDead ? 0.14f : 0.32f);
+        Color stroke = IsDead ? PencilGrayColor : CharcoalInkColor;
+
+        // Twin heavy artillery barrels
+        Vector2 pivot = TurretPivotOffset + new Vector2(0.0f, -6.0f);
+        Vector2 fireDir = GetFireDirection();
+        Vector2 perp = new Vector2(-fireDir.Y, fireDir.X) * 5.0f;
+        Vector2 endA = pivot + perp + fireDir * (BarrelLength + 12.0f);
+        Vector2 endB = pivot - perp + fireDir * (BarrelLength + 8.0f);
+
+        DrawLine(pivot + perp, endA, stroke, 7.5f, true);
+        DrawLine(pivot + perp, endA, tint, 3.8f, true);
+        DrawLine(pivot - perp, endB, stroke, 7.5f, true);
+        DrawLine(pivot - perp, endB, tint, 3.8f, true);
+
+        // Fortress command tower + red exam-stamp crown
+        var tower = new Rect2(-22.0f, -26.0f, 44.0f, 20.0f);
+        DrawRect(tower, fillWash, true);
+        DrawRect(tower, stroke, false, 3.0f);
+
+        // Red "BOSS" star crown on top of tower
+        Vector2[] crown =
+        {
+            new(-14.0f, -26.0f),
+            new(-10.0f, -35.0f),
+            new(-3.0f, -29.0f),
+            new(0.0f, -37.0f),
+            new(3.0f, -29.0f),
+            new(10.0f, -35.0f),
+            new(14.0f, -26.0f)
+        };
+        DrawColoredPolygon(crown, tint);
+
+        // Wide armored bastion base
+        Vector2[] fortress =
+        {
+            new(-36.0f, 14.0f),
+            new(-30.0f, -6.0f),
+            new(30.0f, -6.0f),
+            new(36.0f, 14.0f)
+        };
+        DrawColoredPolygon(fortress, fillWash);
+        DrawPolyline(new[] { fortress[0], fortress[1], fortress[2], fortress[3], fortress[0] }, stroke, 3.0f, true);
+        DrawLine(new Vector2(-18.0f, -6.0f), new Vector2(-21.0f, 14.0f), stroke, 2.0f, true);
+        DrawLine(new Vector2(0.0f, -6.0f), new Vector2(0.0f, 14.0f), stroke, 2.0f, true);
+        DrawLine(new Vector2(18.0f, -6.0f), new Vector2(21.0f, 14.0f), stroke, 2.0f, true);
+
+        if (IsDead)
+        {
+            DrawLine(new Vector2(-34.0f, -30.0f), new Vector2(34.0f, 16.0f), CorrectionRedColor, 4.0f, true);
+            DrawLine(new Vector2(34.0f, -30.0f), new Vector2(-34.0f, 16.0f), CorrectionRedColor, 4.0f, true);
+        }
+
+        DrawOverheadHpReadout(tint, stroke);
     }
 
     private void DrawHeavyTurretVisual()

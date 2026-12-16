@@ -1,4 +1,4 @@
-[gd_scene load_steps=19 format=3]
+[gd_scene load_steps=18 format=3]
 
 [ext_resource type="Script" path="res://Scripts/Core/BattleManager.cs" id="1_battle_manager"]
 [ext_resource type="Resource" path="res://Resources/GameConfig.tres" id="2_game_config"]
@@ -7,15 +7,14 @@
 [ext_resource type="Script" path="res://Scripts/Terrain/DestructibleTerrain.cs" id="5_terrain_script"]
 [ext_resource type="Shader" path="res://Shaders/watercolor_terrain.gdshader" id="6_watercolor_shader"]
 [ext_resource type="PackedScene" path="res://Scenes/Entities/PlayerTank.tscn" id="7_player_tank"]
-[ext_resource type="PackedScene" path="res://Scenes/Entities/EnemyTurret.tscn" id="8_enemy_turret"]
-[ext_resource type="PackedScene" path="res://Scenes/Entities/EnemyRover.tscn" id="9_enemy_rover"]
-[ext_resource type="Script" path="res://Scripts/Combat/TrajectoryPreview.cs" id="10_trajectory_preview"]
-[ext_resource type="PackedScene" path="res://Scenes/UI/BattleHud.tscn" id="11_battle_hud"]
-[ext_resource type="PackedScene" path="res://Scenes/UI/ResultOverlay.tscn" id="12_result_overlay"]
-[ext_resource type="PackedScene" path="res://Scenes/Entities/ExplosionParticles.tscn" id="13_explosion_particles"]
-[ext_resource type="PackedScene" path="res://Scenes/UI/FloatingText.tscn" id="14_floating_text"]
-[ext_resource type="Script" path="res://Scripts/UI/CameraRig.cs" id="15_camera_rig"]
-[ext_resource type="Script" path="res://Scripts/Core/AudioManager.cs" id="16_audio_manager"]
+[ext_resource type="Script" path="res://Scripts/Combat/TrajectoryPreview.cs" id="8_trajectory_preview"]
+[ext_resource type="PackedScene" path="res://Scenes/UI/BattleHud.tscn" id="9_battle_hud"]
+[ext_resource type="PackedScene" path="res://Scenes/UI/RewardOverlay.tscn" id="10_reward_overlay"]
+[ext_resource type="PackedScene" path="res://Scenes/UI/ResultOverlay.tscn" id="11_result_overlay"]
+[ext_resource type="PackedScene" path="res://Scenes/Entities/ExplosionParticles.tscn" id="12_explosion_particles"]
+[ext_resource type="PackedScene" path="res://Scenes/UI/FloatingText.tscn" id="13_floating_text"]
+[ext_resource type="Script" path="res://Scripts/UI/CameraRig.cs" id="14_camera_rig"]
+[ext_resource type="Script" path="res://Scripts/Core/AudioManager.cs" id="15_audio_manager"]
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_grid_bg"]
 shader = ExtResource("4_grid_shader")
@@ -42,21 +41,19 @@ shader_parameter/topsoil_depth = 22.0
 script = ExtResource("1_battle_manager")
 Config = ExtResource("2_game_config")
 ProjectileScene = ExtResource("3_projectile_scene")
-ExplosionParticlesScene = ExtResource("13_explosion_particles")
-FloatingTextScene = ExtResource("14_floating_text")
+ExplosionParticlesScene = ExtResource("12_explosion_particles")
+FloatingTextScene = ExtResource("13_floating_text")
 MaxApPerTurn = 3
 PlayerSpawnX = 300.0
-TurretSpawnX = 1560.0
-RoverSpawnX = 1240.0
 DebugDigRadius = 45.0
 
 [node name="CameraRig" type="Camera2D" parent="."]
 position = Vector2(960, 540)
-script = ExtResource("15_camera_rig")
+script = ExtResource("14_camera_rig")
 DefaultCenter = Vector2(960, 540)
 
 [node name="AudioManager" type="Node" parent="."]
-script = ExtResource("16_audio_manager")
+script = ExtResource("15_audio_manager")
 
 [node name="L0_PaperBackground" type="ColorRect" parent="."]
 z_index = -20
@@ -83,7 +80,7 @@ collision_mask = 0
 
 [node name="L4_TrajectoryPreview" type="Node2D" parent="."]
 z_index = 15
-script = ExtResource("10_trajectory_preview")
+script = ExtResource("8_trajectory_preview")
 Config = ExtResource("2_game_config")
 
 [node name="L4_Entities" type="Node2D" parent="."]
@@ -91,12 +88,6 @@ z_index = 10
 
 [node name="PlayerTank" parent="L4_Entities" instance=ExtResource("7_player_tank")]
 position = Vector2(300, 510)
-
-[node name="EnemyTurret" parent="L4_Entities" instance=ExtResource("8_enemy_turret")]
-position = Vector2(1560, 500)
-
-[node name="EnemyRover" parent="L4_Entities" instance=ExtResource("9_enemy_rover")]
-position = Vector2(1240, 650)
 
 [node name="L4_Projectiles" type="Node2D" parent="."]
 z_index = 20
@@ -107,9 +98,11 @@ z_index = 25
 [node name="HUD_Layer" type="CanvasLayer" parent="."]
 layer = 10
 
-[node name="BattleHud" parent="HUD_Layer" instance=ExtResource("11_battle_hud")]
+[node name="BattleHud" parent="HUD_Layer" instance=ExtResource("9_battle_hud")]
 
 [node name="Overlay_Layer" type="CanvasLayer" parent="."]
 layer = 30
 
-[node name="ResultOverlay" parent="Overlay_Layer" instance=ExtResource("12_result_overlay")]
+[node name="RewardOverlay" parent="Overlay_Layer" instance=ExtResource("10_reward_overlay")]
+
+[node name="ResultOverlay" parent="Overlay_Layer" instance=ExtResource("11_result_overlay")]

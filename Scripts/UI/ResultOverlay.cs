@@ -17,9 +17,13 @@ public partial class ResultOverlay : Control
     private Button _restartButton = null!;
 
     private bool _playerWon;
+    private int _stageReached = 1;
+    private int _totalStages = 3;
     private int _totalTurns;
     private int _playerHp;
     private int _playerMaxHp;
+    private int _deckSize;
+    private int _relicCount;
 
     public override void _Ready()
     {
@@ -75,10 +79,27 @@ public partial class ResultOverlay : Control
 
     public void ShowResult(bool playerWon, int totalTurns, int playerHp, int playerMaxHp)
     {
+        ShowRunResult(playerWon, 1, 1, totalTurns, playerHp, playerMaxHp, 0, 0);
+    }
+
+    public void ShowRunResult(
+        bool playerWon,
+        int stageReached,
+        int totalStages,
+        int totalTurns,
+        int playerHp,
+        int playerMaxHp,
+        int deckSize,
+        int relicCount)
+    {
         _playerWon = playerWon;
+        _stageReached = stageReached;
+        _totalStages = totalStages;
         _totalTurns = totalTurns;
         _playerHp = playerHp;
         _playerMaxHp = playerMaxHp;
+        _deckSize = deckSize;
+        _relicCount = relicCount;
         LayoutRestartButton();
         Visible = true;
         QueueRedraw();
@@ -158,16 +179,22 @@ public partial class ResultOverlay : Control
         Font? font = ThemeDB.FallbackFont;
         if (font != null)
         {
-            string headline = _playerWon ? "作戰通過" : "戰車損毀";
+            string headline = _playerWon ? "全關卡制霸" : "戰車損毀";
             string subline = _playerWon
-                ? "100分! Q.E.D. — 全數敵軍已清除"
-                : "SV-01 已無法繼續作戰，請重新部署";
+                ? "100分! Q.E.D. — 隨堂考 Boss 與全數敵軍已清除！"
+                : $"SV-01 止步於第 {_stageReached}/{_totalStages} 關，請重整牌組再戰";
 
             DrawString(font, new Vector2(center.X - 300.0f, center.Y - 20.0f), headline, HorizontalAlignment.Center, 600.0f, 44, red);
             DrawString(font, new Vector2(center.X - 300.0f, center.Y + 24.0f), subline, HorizontalAlignment.Center, 600.0f, 18, ink);
 
-            string stats = $"作戰回合：第 {_totalTurns} 回合    ｜    SV-01 剩餘血量：{_playerHp} / {_playerMaxHp}";
-            DrawString(font, new Vector2(center.X - 300.0f, center.Y + 76.0f), stats, HorizontalAlignment.Center, 600.0f, 17, blue);
+            string stats = $"關卡進度：{_stageReached}/{_totalStages}   ｜   總回合：{_totalTurns}   ｜   剩餘血量：{_playerHp}/{_playerMaxHp}";
+            DrawString(font, new Vector2(center.X - 300.0f, center.Y + 62.0f), stats, HorizontalAlignment.Center, 600.0f, 16, blue);
+
+            if (_deckSize > 0)
+            {
+                string buildStats = $"構築成果：牌庫 {_deckSize} 張   ｜   製圖遺物 {_relicCount} 件";
+                DrawString(font, new Vector2(center.X - 300.0f, center.Y + 88.0f), buildStats, HorizontalAlignment.Center, 600.0f, 15, ink);
+            }
         }
 
         // Inked "再來一局" button

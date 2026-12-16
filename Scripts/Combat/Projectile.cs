@@ -20,6 +20,14 @@ public partial class Projectile : Node2D
         string calloutTag);
 
     [Signal]
+    public delegate void SplitAtApexTriggeredEventHandler(
+        Vector2 apexPos,
+        Vector2 velocity,
+        float launchElevationDeg,
+        int damage,
+        float blastRadius);
+
+    [Signal]
     public delegate void ProjectileFinishedEventHandler();
 
     [Export] public GameConfig? Config { get; set; }
@@ -30,6 +38,8 @@ public partial class Projectile : Node2D
     public float LaunchElevationDeg { get; private set; }
     public bool ProtractorEligible { get; private set; }
     public bool IsHighArcCard { get; private set; }
+    public bool SplitAtApex { get; private set; }
+    public bool VerticalDrill { get; private set; }
     public bool FiredByPlayer { get; private set; }
     public bool HasDetonated { get; private set; }
 
@@ -42,8 +52,11 @@ public partial class Projectile : Node2D
     private float _windAccelFactor = BallisticMath.DefaultWindAccelFactor;
     private int _baseDamage = 20;
     private float _blastRadius = 35.0f;
+    private float? _highArcThresholdOverride;
+    private float? _critMultiplierOverride;
     private Color _accentColor = Color.FromHtml("#C83228");
     private bool _launched;
+    private bool _hasSplit;
 
     private readonly List<Vector2> _trailWorldPoints = new(12);
     private float _impactFlashTimer;
@@ -64,7 +77,12 @@ public partial class Projectile : Node2D
         GameConfig? config = null,
         bool isHighArcCard = false,
         bool firedByPlayer = true,
-        Color? accentColor = null)
+        Color? accentColor = null,
+        bool splitAtApex = false,
+        bool verticalDrill = false,
+        float? highArcThresholdOverrideDeg = null,
+        float? critMultiplierOverride = null,
+        bool startAlreadyPassedApex = false)
     {
         Config = config ?? Config ?? GameConfig.CreateDefault();
         _terrain = terrain;
@@ -82,11 +100,16 @@ public partial class Projectile : Node2D
         LaunchElevationDeg = launchElevationDeg;
         ProtractorEligible = protractorEligible;
         IsHighArcCard = isHighArcCard;
+        SplitAtApex = splitAtApex;
+        VerticalDrill = verticalDrill;
         FiredByPlayer = firedByPlayer;
+        _highArcThresholdOverride = highArcThresholdOverrideDeg;
+        _critMultiplierOverride = critMultiplierOverride;
         _accentColor = accentColor ?? Config.CorrectionRedColor;
 
         FlightTime = 0.0f;
-        PassedApex = false;
+        PassedApex = startAlreadyPassedApex;
+        _hasSplit = false;
         HasDetonated = false;
         _launched = true;
         _trailWorldPoints.Clear();
@@ -133,6 +156,17 @@ public partial class Projectile : Node2D
         if (!PassedApex && prevVelY < 0.0f && simVel.Y >= 0.0f)
         {
             PassedApex = true;
+            if (SplitAtApex && !_hasSplit)
+            {
+                _hasSplit = true;
+                EmitSignal(
+                    SignalName.SplitAtApexTriggered,
+                    simPos,
+                    simVel,
+                    LaunchElevationDeg,
+                    _baseDamage,
+                    _blastRadius);
+            }
         }
 
         if (TryDetectImpact(prevPos, simPos, out Vector2 hitPos, out TankBase? directHitTank))
@@ -250,6 +284,12 @@ public partial class Projectile : Node2D
 
         // 1. Carve watercolor terrain mask & queue deferred collision polygon rebuild
         _terrain?.CarveCircle(impactPos, _blastRadius);
+        if (VerticalDrill && _terrain != null)
+        {
+            // Heavy Eraser drills straight downward to open cliff-fall pits
+            _terrain.CarveCircle(impactPos + new Vector2(0.0f, _blastRadius * 0.85f), _blastRadius * 0.90f);
+            _terrain.CarveCircle(impactPos + new Vector2(0.0f, _blastRadius * 1.65f), _blastRadius * 0.82f);
+        }
 
         // 2. Apply blast damage to all tanks in blast radius
         Godot.Collections.Array<Node> tankNodes = GetTree().GetNodesInGroup(TankBase.TanksGroupName);
@@ -287,7 +327,9 @@ public partial class Projectile : Node2D
                 FlightTime,
                 ProtractorEligible,
                 PassedApex,
-                Config ?? GameConfig.CreateDefault());
+                Config ?? GameConfig.CreateDefault(),
+                _highArcThresholdOverride,
+                _critMultiplierOverride);
 
             string reason = eval.IsPerfectSolutionCrit ? "QED" :
                             eval.IsHighArcDouble ? "HIGH_ARC" :

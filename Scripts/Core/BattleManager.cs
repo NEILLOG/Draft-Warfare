@@ -12,13 +12,14 @@ public enum BattlePhase
     PlayerTurn = 0,
     ProjectileInFlight = 1,
     EnemyTurn = 2,
-    BattleEnded = 3
+    StageReward = 3,
+    BattleEnded = 4
 }
 
 /// <summary>
-/// Core turn-based state machine for Draft Warfare:
-/// PlayerTurn (3 AP + random wind) -> ProjectileInFlight (wait shells + falling units) ->
-/// EnemyTurn (surviving enemies act sequentially) -> CheckWinLose -> next PlayerTurn.
+/// Core turn-based state machine integrated with Alpha M1 3-Stage Roguelike Mini-Run:
+/// DeckManager cycling (permanent Main Cannon + 4-card hand), 10-card pool effects,
+/// RelicManager modifiers, sequential enemy AI, and post-stage RewardOverlay progression.
 /// </summary>
 public partial class BattleManager : Node2D
 {
@@ -50,17 +51,19 @@ public partial class BattleManager : Node2D
     [Export] public PackedScene? ProjectileScene { get; set; }
     [Export] public PackedScene? ExplosionParticlesScene { get; set; }
     [Export] public PackedScene? FloatingTextScene { get; set; }
-    [Export] public Godot.Collections.Array<CardData> DeckCards { get; set; } = new();
     [Export] public int MaxApPerTurn { get; set; } = 3;
     [Export] public float PlayerSpawnX { get; set; } = 300.0f;
-    [Export] public float TurretSpawnX { get; set; } = 1560.0f;
-    [Export] public float RoverSpawnX { get; set; } = 1240.0f;
     [Export] public float DebugDigRadius { get; set; } = 45.0f;
 
     public BattlePhase Phase { get; private set; } = BattlePhase.PlayerTurn;
     public int TurnNumber { get; private set; }
     public int CurrentAp { get; private set; }
+    public int CurrentMaxApThisTurn { get; private set; } = 3;
     public float CurrentWind { get; private set; }
+
+    public RunManager Run { get; } = new();
+    public DeckManager Deck => Run.Deck;
+    public RelicManager Relics => Run.Relics;
     public CardEffectResolver CardResolver { get; } = new();
 
     public PlayerTankController PlayerTank => _playerTank;
@@ -69,13 +72,24 @@ public partial class BattleManager : Node2D
 
     private DestructibleTerrain _terrain = null!;
     private PlayerTankController _playerTank = null!;
+    private Node2D _entitiesRoot = null!;
     private TrajectoryPreview _trajectoryPreview = null!;
     private Node2D _projectilesContainer = null!;
     private Node2D _effectsContainer = null!;
     private CameraRig? _cameraRig;
     private AudioManager? _audioManager;
+    private RewardOverlay? _rewardOverlay;
+    private ResultOverlay? _resultOverlay;
     private readonly List<EnemyTankAI> _enemies = new();
     private readonly Queue<EnemyTankAI> _enemyActionQueue = new();
+
+    // Deferred second shot for DoubleNotes card (deterministic _PhysicsProcess timer)
+    private bool _hasPendingFollowUpShot;
+    private float _pendingFollowUpTimer;
+    private Vector2 _pendingFollowUpMuzzle;
+    private Vector2 _pendingFollowUpVel;
+    private float _pendingFollowUpElevation;
+    private CardEffectResolver.ConsumedShotContext _pendingFollowUpContext;
 
     private int _activeProjectiles;
     private bool _returnToEnemyQueueAfterFlight;
@@ -92,9 +106,8 @@ public partial class BattleManager : Node2D
         ExplosionParticlesScene ??= ResourceLoader.Load<PackedScene>("res://Scenes/Entities/ExplosionParticles.tscn");
         FloatingTextScene ??= ResourceLoader.Load<PackedScene>("res://Scenes/UI/FloatingText.tscn");
 
-        LoadDefaultDeckIfEmpty();
-
         _terrain = GetNode<DestructibleTerrain>("L2_Terrain");
+        _entitiesRoot = GetNode<Node2D>("L4_Entities");
         _playerTank = GetNode<PlayerTankController>("L4_Entities/PlayerTank");
         _trajectoryPreview = GetNode<TrajectoryPreview>("L4_TrajectoryPreview");
         _projectilesContainer = GetNode<Node2D>("L4_Projectiles");
@@ -105,34 +118,6 @@ public partial class BattleManager : Node2D
         _terrain.Config = Config;
         _playerTank.Config = Config;
         _trajectoryPreview.Config = Config;
-
-        _enemies.Clear();
-        Node entitiesRoot = GetNode<Node>("L4_Entities");
-        foreach (Node child in entitiesRoot.GetChildren())
-        {
-            if (child is EnemyTankAI enemy)
-            {
-                EnemyTankAI capturedEnemy = enemy;
-                capturedEnemy.Config = Config;
-                capturedEnemy.EnemyShotFired += OnEnemyShotFired;
-                capturedEnemy.EnemyActionAborted += OnEnemyActionAborted;
-                capturedEnemy.FallDamageTaken += (dmg, dist) => OnTankFallDamage(capturedEnemy, dmg, dist);
-                capturedEnemy.HealthChanged += (_, _, _, reason) =>
-                {
-                    if (reason == "ABYSS")
-                    {
-                        SpawnFloatingText(
-                            new Vector2(capturedEnemy.GlobalPosition.X, (Config?.TerrainHeight ?? 1080) - 120.0f),
-                            "✕ 墜出戰場!",
-                            FloatingTextStyle.AbyssKill);
-                        _cameraRig?.AddShake(12.0f, 0.28f);
-                        _audioManager?.PlayExplosion(50.0f, true);
-                    }
-                };
-                capturedEnemy.TankDestroyed += OnAnyTankDestroyed;
-                _enemies.Add(capturedEnemy);
-            }
-        }
 
         _playerTank.ShotFired += OnPlayerShotFired;
         _playerTank.ShotCancelled += () =>
@@ -157,93 +142,72 @@ public partial class BattleManager : Node2D
         };
         _playerTank.TankDestroyed += OnAnyTankDestroyed;
 
-        CardResolver.InitializeDeck(DeckCards);
+        Run.LoadCatalogs();
+        CardResolver.BindDeckManager(Run.Deck);
 
         BattleHud? hud = GetNodeOrNull<BattleHud>("HUD_Layer/BattleHud");
         hud?.BindBattleManager(this);
 
-        ResultOverlay? resultOverlay = GetNodeOrNull<ResultOverlay>("Overlay_Layer/ResultOverlay");
-        if (resultOverlay != null)
+        _rewardOverlay = GetNodeOrNull<RewardOverlay>("Overlay_Layer/RewardOverlay");
+        if (_rewardOverlay != null)
         {
-            resultOverlay.Config = Config;
-            BattleFinished += resultOverlay.ShowResult;
-            BattleRestarted += resultOverlay.HideOverlay;
-            resultOverlay.RestartRequested += RestartBattle;
+            _rewardOverlay.Config = Config;
+            _rewardOverlay.RewardConfirmed += OnStageRewardConfirmed;
         }
 
-        CallDeferred(MethodName.StartFreshBattleDeferred);
+        _resultOverlay = GetNodeOrNull<ResultOverlay>("Overlay_Layer/ResultOverlay");
+        if (_resultOverlay != null)
+        {
+            _resultOverlay.Config = Config;
+            BattleRestarted += _resultOverlay.HideOverlay;
+            _resultOverlay.RestartRequested += RestartBattle;
+        }
+
+        CallDeferred(MethodName.StartFreshRunDeferred);
     }
 
     public void RestartBattle()
     {
-        _sessionVersion++;
-        _activeProjectiles = 0;
-        _returnToEnemyQueueAfterFlight = false;
-        _postImpactSettleTimer = 0.0f;
-        _enemyActionQueue.Clear();
-
-        foreach (Node child in _projectilesContainer.GetChildren())
-        {
-            child.QueueFree();
-        }
-
-        if (_effectsContainer != _projectilesContainer)
-        {
-            foreach (Node child in _effectsContainer.GetChildren())
-            {
-                child.QueueFree();
-            }
-        }
-
-        _audioManager?.SetTreadMoving(false);
-        _cameraRig?.ResetCamera();
-
-        foreach (EnemyTankAI enemy in _enemies)
-        {
-            enemy.CancelAction();
-        }
-
-        _terrain.ResetTerrain();
-        PlaceUnitsOnTerrainSurface();
-        _playerTank.ResetTankState();
-        foreach (EnemyTankAI enemy in _enemies)
-        {
-            enemy.ResetTankState();
-        }
-
-        TurnNumber = 0;
-        _audioManager?.PlayPaperStamp(isHeavyStamp: false);
-        EmitSignal(SignalName.BattleRestarted);
-        BeginPlayerTurn();
+        StartNewRun();
     }
 
-    public bool SelectOrUseCardByIndex(int index)
+    public void StartNewRun()
+    {
+        int maxHp = Config?.PlayerMaxHp ?? 100;
+        Run.StartNewRun(maxHp);
+        _rewardOverlay?.HideOverlay();
+        _resultOverlay?.HideOverlay();
+        LoadCurrentStage(isFreshRun: true);
+    }
+
+    public bool SelectOrUseCardByIndex(int slotIndex)
     {
         if (Phase != BattlePhase.PlayerTurn || _playerTank.IsCharging || _playerTank.IsDead)
         {
             return false;
         }
 
-        if (index < 0 || index >= CardResolver.Deck.Count)
-        {
-            return false;
-        }
-
-        CardData card = CardResolver.Deck[index];
         int ap = CurrentAp;
-        bool ok = CardResolver.TrySelectOrUseCard(card, ref ap, out string feedback, out bool executedCommand);
+        bool ok = CardResolver.TrySelectOrUseSlot(
+            slotIndex,
+            ref ap,
+            out string feedback,
+            out CardSpecialEffect executedEffect,
+            out CardData? executedCard);
         CurrentAp = ap;
 
         if (!ok)
         {
-            PublishNotice(feedback);
+            if (!string.IsNullOrEmpty(feedback))
+            {
+                PublishNotice(feedback);
+            }
             return false;
         }
 
-        if (executedCommand && card.SpecialEffect == CardSpecialEffect.Protractor)
+        if (executedEffect != CardSpecialEffect.None)
         {
-            _trajectoryPreview.ProtractorActive = true;
-            _audioManager?.PlayPaperStamp(isHeavyStamp: true);
+            HandleImmediateCommandEffect(executedEffect, executedCard);
         }
         else
         {
@@ -267,6 +231,10 @@ public partial class BattleManager : Node2D
             return;
         }
 
+        // Discard remaining hand at end of player turn (classic deckbuilder loop)
+        Deck.DiscardHand();
+        CardResolver.ResetToDefaultWeapon();
+
         _playerTank.ControlsEnabled = false;
         _trajectoryPreview.ClearPreview();
 
@@ -288,12 +256,18 @@ public partial class BattleManager : Node2D
         Phase = BattlePhase.EnemyTurn;
         _audioManager?.PlayPaperStamp(isHeavyStamp: true);
         EmitTurnStateChanged();
+        EmitSignal(SignalName.CardStateChanged);
         PublishNotice("敵方回合開始");
         AdvanceEnemyTurnQueue();
     }
 
     public override void _UnhandledInput(InputEvent @event)
     {
+        if (Phase == BattlePhase.StageReward)
+        {
+            return;
+        }
+
         if (Phase == BattlePhase.BattleEnded)
         {
             if (@event.IsActionPressed("reset_battle"))
@@ -304,7 +278,7 @@ public partial class BattleManager : Node2D
             return;
         }
 
-        // Number keys 1..4 select/activate the 4 cards (Mac trackpad friendly), M toggles mute
+        // Number keys 1..5 select permanent Main Cannon (1) + up to 4 hand cards (2..5); M toggles mute
         if (@event is InputEventKey keyEvent && keyEvent.Pressed && !keyEvent.Echo)
         {
             if (keyEvent.PhysicalKeycode == Key.M)
@@ -314,18 +288,19 @@ public partial class BattleManager : Node2D
                 return;
             }
 
-            int cardIdx = keyEvent.PhysicalKeycode switch
+            int slotIdx = keyEvent.PhysicalKeycode switch
             {
                 Key.Key1 => 0,
                 Key.Key2 => 1,
                 Key.Key3 => 2,
                 Key.Key4 => 3,
+                Key.Key5 => 4,
                 _ => -1
             };
 
-            if (cardIdx >= 0)
+            if (slotIdx >= 0)
             {
-                SelectOrUseCardByIndex(cardIdx);
+                SelectOrUseCardByIndex(slotIdx);
                 GetViewport().SetInputAsHandled();
                 return;
             }
@@ -338,7 +313,6 @@ public partial class BattleManager : Node2D
             return;
         }
 
-        // Keep F2 debug click-to-dig available for quick terrain testing during PoC
         if (@event.IsActionPressed("toggle_debug_dig"))
         {
             _debugDigMode = !_debugDigMode;
@@ -363,16 +337,36 @@ public partial class BattleManager : Node2D
 
     public override void _PhysicsProcess(double delta)
     {
+        float dt = (float)delta;
+
+        // Deterministic follow-up shot timer for DoubleNotes card
+        if (_hasPendingFollowUpShot)
+        {
+            _pendingFollowUpTimer -= dt;
+            if (_pendingFollowUpTimer <= 0.0f)
+            {
+                _hasPendingFollowUpShot = false;
+                LaunchPlayerCardProjectile(
+                    _pendingFollowUpMuzzle,
+                    _pendingFollowUpVel,
+                    _pendingFollowUpElevation,
+                    _pendingFollowUpContext,
+                    damageMultiplier: 0.70f);
+                _audioManager?.PlayCannonFire(0.65f);
+                _cameraRig?.AddShake(4.8f, 0.12f);
+            }
+        }
+
         if (Phase == BattlePhase.ProjectileInFlight)
         {
-            if (_activeProjectiles > 0)
+            if (_activeProjectiles > 0 || _hasPendingFollowUpShot)
             {
                 return;
             }
 
             if (_postImpactSettleTimer > 0.0f)
             {
-                _postImpactSettleTimer -= (float)delta;
+                _postImpactSettleTimer -= dt;
                 return;
             }
 
@@ -397,7 +391,7 @@ public partial class BattleManager : Node2D
         if (Phase == BattlePhase.PlayerTurn && !_playerTank.IsDead && _playerTank.CanFireNow)
         {
             CardData? loaded = CardResolver.LoadedAmmoCard;
-            float windScale = loaded?.WindScale ?? 1.0f;
+            float windScale = CardResolver.IgnoreWindNextShot ? 0.0f : (loaded?.WindScale ?? 1.0f);
             float gravityScale = loaded?.GravityScale ?? 1.0f;
 
             float previewSpeed = Config.EvaluateLaunchSpeed(_playerTank.PreviewChargeRatio);
@@ -421,24 +415,179 @@ public partial class BattleManager : Node2D
         }
     }
 
-    private void StartFreshBattleDeferred()
+    private void StartFreshRunDeferred()
     {
-        RestartBattle();
+        StartNewRun();
+    }
+
+    private void LoadCurrentStage(bool isFreshRun)
+    {
+        _sessionVersion++;
+        _activeProjectiles = 0;
+        _hasPendingFollowUpShot = false;
+        _returnToEnemyQueueAfterFlight = false;
+        _postImpactSettleTimer = 0.0f;
+        _enemyActionQueue.Clear();
+
+        foreach (Node child in _projectilesContainer.GetChildren())
+        {
+            child.QueueFree();
+        }
+
+        if (_effectsContainer != _projectilesContainer)
+        {
+            foreach (Node child in _effectsContainer.GetChildren())
+            {
+                child.QueueFree();
+            }
+        }
+
+        _audioManager?.SetTreadMoving(false);
+        _cameraRig?.ResetCamera();
+
+        // Clear existing enemies (both scene-placed initial ones and dynamically spawned ones)
+        foreach (Node child in _entitiesRoot.GetChildren())
+        {
+            if (child is EnemyTankAI existingEnemy)
+            {
+                existingEnemy.CancelAction();
+                existingEnemy.QueueFree();
+            }
+        }
+        _enemies.Clear();
+
+        // Build stage terrain silhouette
+        _terrain.ResetTerrain(Run.CurrentStageIndex);
+
+        // Apply relic modifiers to SV-01 & restore carried HP
+        ApplyRelicModifiersToPlayer();
+        _playerTank.ResetTankState();
+        _playerTank.SetCurrentHp(Run.PlayerCarriedHp);
+        float playerY = _terrain.GetSurfaceY(PlayerSpawnX) - 20.0f;
+        _playerTank.GlobalPosition = new Vector2(PlayerSpawnX, playerY);
+
+        // Spawn stage encounter enemies
+        IReadOnlyList<RunManager.EnemySpawnSpec> specs = Run.GetCurrentStageEnemySpecs();
+        foreach (RunManager.EnemySpawnSpec spec in specs)
+        {
+            PackedScene? enemyScene = ResourceLoader.Load<PackedScene>(spec.ScenePath);
+            if (enemyScene == null)
+            {
+                continue;
+            }
+
+            EnemyTankAI enemy = enemyScene.Instantiate<EnemyTankAI>();
+            enemy.Config = Config;
+            if (spec.HpOverride > 0)
+            {
+                enemy.MaxHp = spec.HpOverride;
+            }
+            if (!string.IsNullOrEmpty(spec.NameOverride))
+            {
+                enemy.UnitName = spec.NameOverride;
+            }
+
+            float spawnY = _terrain.GetSurfaceY(spec.SpawnX) - 22.0f;
+            enemy.Position = new Vector2(spec.SpawnX, spawnY);
+            _entitiesRoot.AddChild(enemy);
+            WireEnemySignals(enemy);
+            _enemies.Add(enemy);
+        }
+
+        TurnNumber = 0;
+        Deck.StartBattleShuffle();
+        _audioManager?.PlayPaperStamp(isHeavyStamp: false);
+
+        if (isFreshRun)
+        {
+            EmitSignal(SignalName.BattleRestarted);
+        }
+
+        BeginPlayerTurn();
+        PublishNotice($"{Run.GetStageTitle()} — 開戰！");
+    }
+
+    private void WireEnemySignals(EnemyTankAI enemy)
+    {
+        EnemyTankAI captured = enemy;
+        captured.EnemyShotFired += OnEnemyShotFired;
+        captured.EnemyActionAborted += OnEnemyActionAborted;
+        captured.FallDamageTaken += (dmg, dist) => OnTankFallDamage(captured, dmg, dist);
+        captured.HealthChanged += (_, _, _, reason) =>
+        {
+            if (reason == "ABYSS")
+            {
+                SpawnFloatingText(
+                    new Vector2(captured.GlobalPosition.X, (Config?.TerrainHeight ?? 1080) - 120.0f),
+                    "✕ 墜出戰場!",
+                    FloatingTextStyle.AbyssKill);
+                _cameraRig?.AddShake(12.0f, 0.28f);
+                _audioManager?.PlayExplosion(50.0f, true);
+            }
+        };
+        captured.TankDestroyed += OnAnyTankDestroyed;
+    }
+
+    private void ApplyRelicModifiersToPlayer()
+    {
+        if (Config == null)
+        {
+            return;
+        }
+
+        _playerTank.EffectiveHighArcThresholdDeg = Relics.GetEffectiveHighArcThresholdDeg(Config);
+        _playerTank.TurnMoveLimitPx = Relics.GetEffectiveTurnMoveLimit(Config);
+        _playerTank.MaxStepUpPx = Relics.GetEffectiveStepUpPx(16.0f);
     }
 
     private void BeginPlayerTurn()
     {
         TurnNumber++;
-        CurrentAp = MaxApPerTurn;
+        Run.TotalTurnsInRun++;
+        CurrentMaxApThisTurn = Relics.GetTurnStartAp(MaxApPerTurn, TurnNumber);
+        CurrentAp = CurrentMaxApThisTurn;
         CurrentWind = RollRandomWind();
         Phase = BattlePhase.PlayerTurn;
 
         CardResolver.ResetForNewTurn();
+        Deck.DrawCards(DeckManager.DefaultHandDrawCount);
         _trajectoryPreview.ProtractorActive = false;
+
+        ApplyRelicModifiersToPlayer();
         _playerTank.ResetTurnMoveBudget();
 
         SyncPlayerControlsAndNotify();
-        PublishNotice($"第 {TurnNumber} 回合：輪到你行動（3 AP，風速 {FormatWindText(CurrentWind)}）");
+        PublishNotice($"{Run.GetStageTitle()} · 第 {TurnNumber} 回合（{CurrentAp} AP，風速 {FormatWindText(CurrentWind)}）");
+    }
+
+    private void HandleImmediateCommandEffect(CardSpecialEffect effect, CardData? card)
+    {
+        switch (effect)
+        {
+            case CardSpecialEffect.Protractor:
+                _trajectoryPreview.ProtractorActive = true;
+                _audioManager?.PlayPaperStamp(isHeavyStamp: true);
+                break;
+
+            case CardSpecialEffect.WashiTapeRepair:
+                float patchRadius = card != null && card.BlastRadius > 0.0f ? card.BlastRadius : 46.0f;
+                Vector2 patchCenter = _playerTank.GlobalPosition + new Vector2(0.0f, 22.0f);
+                _terrain.AddTerrainCircle(patchCenter, patchRadius);
+                int healed = _playerTank.Heal(14);
+                _audioManager?.PlayPaperStamp(isHeavyStamp: true);
+                SpawnFloatingText(
+                    _playerTank.GlobalPosition + new Vector2(0.0f, -52.0f),
+                    healed > 0 ? $"+{healed} HP" : "地形已修補",
+                    FloatingTextStyle.NormalDamage,
+                    "紙膠帶修補!");
+                break;
+
+            case CardSpecialEffect.WindNeedle:
+            case CardSpecialEffect.RedrawHand:
+            case CardSpecialEffect.DoubleFire:
+                _audioManager?.PlayPaperStamp(isHeavyStamp: false);
+                break;
+        }
     }
 
     private void OnPlayerCancelSelectionRequested()
@@ -470,7 +619,7 @@ public partial class BattleManager : Node2D
         }
 
         int ap = CurrentAp;
-        if (!CardResolver.TryConsumeLoadedAmmoOnFire(ref ap, out CardData? firedCard) || firedCard == null)
+        if (!CardResolver.TryConsumeLoadedAmmoOnFire(ref ap, out CardEffectResolver.ConsumedShotContext ctx))
         {
             PublishNotice("AP 不足，無法擊發");
             SyncPlayerControlsAndNotify();
@@ -484,21 +633,56 @@ public partial class BattleManager : Node2D
         _audioManager?.PlayCannonFire(chargeRatio);
         _cameraRig?.AddShake(5.5f, 0.14f);
 
+        LaunchPlayerCardProjectile(muzzlePos, launchVelocity, elevationDeg, ctx, damageMultiplier: 1.0f);
+
+        if (ctx.DoubleFire)
+        {
+            _hasPendingFollowUpShot = true;
+            _pendingFollowUpTimer = 0.22f;
+            _pendingFollowUpMuzzle = muzzlePos;
+            _pendingFollowUpVel = launchVelocity;
+            _pendingFollowUpElevation = elevationDeg;
+            _pendingFollowUpContext = ctx;
+            PublishNotice($"雙倍連射《{ctx.FiredCard.DisplayName}》！（仰角 {Mathf.RoundToInt(elevationDeg)}° / 力道 {Mathf.RoundToInt(chargeRatio * 100.0f)}%）");
+        }
+        else
+        {
+            PublishNotice($"擊發《{ctx.FiredCard.DisplayName}》（仰角 {Mathf.RoundToInt(elevationDeg)}° / 力道 {Mathf.RoundToInt(chargeRatio * 100.0f)}%）");
+        }
+    }
+
+    private void LaunchPlayerCardProjectile(
+        Vector2 muzzlePos,
+        Vector2 launchVelocity,
+        float elevationDeg,
+        CardEffectResolver.ConsumedShotContext ctx,
+        float damageMultiplier)
+    {
+        CardData card = ctx.FiredCard;
+        int effectiveDamage = Mathf.Max(1, Mathf.RoundToInt(card.BaseDamage * damageMultiplier));
+        float effectiveRadius = Relics.GetEffectiveBlastRadius(card.BlastRadius);
+        float windScale = ctx.IgnoreWind ? 0.0f : card.WindScale;
+        float? highArcDeg = Config != null ? Relics.GetEffectiveHighArcThresholdDeg(Config) : null;
+        float? critMult = Config != null ? Relics.GetEffectiveCritMultiplier(Config) : null;
+
         SpawnProjectile(
             muzzlePos,
             launchVelocity,
             _playerTank,
-            firedCard.BaseDamage,
-            firedCard.BlastRadius,
+            effectiveDamage,
+            effectiveRadius,
             elevationDeg,
-            firedCard.WindScale,
-            firedCard.GravityScale,
-            protractorEligible: CardResolver.ProtractorActiveThisTurn,
-            isHighArcCard: firedCard.SpecialEffect == CardSpecialEffect.HighArcDouble,
+            windScale,
+            card.GravityScale,
+            protractorEligible: ctx.ProtractorEligible,
+            isHighArcCard: card.SpecialEffect == CardSpecialEffect.HighArcDouble,
             firedByPlayer: true,
-            accentColor: firedCard.AccentColor);
-
-        PublishNotice($"擊發《{firedCard.DisplayName}》（仰角 {Mathf.RoundToInt(elevationDeg)}° / 力道 {Mathf.RoundToInt(chargeRatio * 100.0f)}%）");
+            accentColor: card.AccentColor,
+            splitAtApex: card.SpecialEffect == CardSpecialEffect.SplitAtApex,
+            verticalDrill: card.SpecialEffect == CardSpecialEffect.VerticalDrill,
+            highArcThresholdOverrideDeg: highArcDeg,
+            critMultiplierOverride: critMult,
+            startAlreadyPassedApex: false);
     }
 
     private void OnEnemyShotFired(
@@ -509,13 +693,16 @@ public partial class BattleManager : Node2D
         int damage,
         float blastRadius)
     {
-        if (Phase != BattlePhase.EnemyTurn || ProjectileScene == null)
+        if (Phase != BattlePhase.EnemyTurn && Phase != BattlePhase.ProjectileInFlight)
         {
             return;
         }
 
         _returnToEnemyQueueAfterFlight = true;
-        EnterProjectileInFlight();
+        if (Phase != BattlePhase.ProjectileInFlight)
+        {
+            EnterProjectileInFlight();
+        }
 
         _audioManager?.PlayCannonFire(0.6f);
         _cameraRig?.AddShake(4.8f, 0.12f);
@@ -567,7 +754,12 @@ public partial class BattleManager : Node2D
         bool protractorEligible,
         bool isHighArcCard,
         bool firedByPlayer,
-        Color? accentColor)
+        Color? accentColor,
+        bool splitAtApex = false,
+        bool verticalDrill = false,
+        float? highArcThresholdOverrideDeg = null,
+        float? critMultiplierOverride = null,
+        bool startAlreadyPassedApex = false)
     {
         if (ProjectileScene == null)
         {
@@ -578,6 +770,44 @@ public partial class BattleManager : Node2D
         Projectile projectile = ProjectileScene.Instantiate<Projectile>();
         _projectilesContainer.AddChild(projectile);
         _activeProjectiles++;
+
+        if (splitAtApex)
+        {
+            projectile.SplitAtApexTriggered += (apexPos, apexVel, elevDeg, splitDmg, splitRadius) =>
+            {
+                if (sessionSnapshot != _sessionVersion)
+                {
+                    return;
+                }
+
+                _audioManager?.PlayPaperStamp(isHeavyStamp: false);
+                SpawnFloatingText(apexPos + new Vector2(0.0f, -24.0f), "△ 三連分裂!", FloatingTextStyle.HighArc);
+
+                // Spawn 2 wing sub-shells spreading left & right from the apex
+                float[] xOffsets = { -115.0f, 115.0f };
+                foreach (float dvx in xOffsets)
+                {
+                    SpawnProjectile(
+                        apexPos,
+                        apexVel + new Vector2(dvx, -25.0f),
+                        shooter,
+                        splitDmg,
+                        splitRadius,
+                        elevDeg,
+                        windScale,
+                        gravityScale,
+                        protractorEligible,
+                        isHighArcCard: false,
+                        firedByPlayer,
+                        accentColor,
+                        splitAtApex: false,
+                        verticalDrill: false,
+                        highArcThresholdOverrideDeg,
+                        critMultiplierOverride,
+                        startAlreadyPassedApex: true);
+                }
+            };
+        }
 
         projectile.Detonated += (impactPos, radius, directHit) =>
         {
@@ -590,11 +820,11 @@ public partial class BattleManager : Node2D
             SpawnExplosionParticles(impactPos, radius, accentColor ?? Config?.CorrectionRedColor ?? Colors.Red, isWhiteout);
             _audioManager?.PlayExplosion(radius, directHit);
 
-            float shakeStrength = isWhiteout ? 20.0f : (directHit ? 14.0f : 9.5f);
+            float shakeStrength = isWhiteout ? 20.0f : (verticalDrill ? 15.0f : (directHit ? 14.0f : 9.5f));
             float shakeDuration = isWhiteout ? 0.42f : 0.25f;
             _cameraRig?.AddShake(shakeStrength, shakeDuration);
 
-            if (isWhiteout || directHit)
+            if (isWhiteout || verticalDrill || directHit)
             {
                 _cameraRig?.TriggerHitstop(0.04f);
                 _cameraRig?.AddZoomPunch(isWhiteout ? 0.032f : 0.018f);
@@ -648,7 +878,6 @@ public partial class BattleManager : Node2D
             }
 
             _activeProjectiles = Mathf.Max(0, _activeProjectiles - 1);
-            // Allow deferred collision rebuild + gravity to start dropping overhanging tanks
             _postImpactSettleTimer = 0.38f;
         };
 
@@ -667,7 +896,12 @@ public partial class BattleManager : Node2D
             Config,
             isHighArcCard,
             firedByPlayer,
-            accentColor);
+            accentColor,
+            splitAtApex,
+            verticalDrill,
+            highArcThresholdOverrideDeg,
+            critMultiplierOverride,
+            startAlreadyPassedApex);
     }
 
     private void OnProjectileAndFallSettled()
@@ -712,7 +946,6 @@ public partial class BattleManager : Node2D
             }
         }
 
-        // All surviving enemies acted -> start next player turn with fresh AP & Wind
         BeginPlayerTurn();
     }
 
@@ -720,7 +953,6 @@ public partial class BattleManager : Node2D
     {
         PublishNotice($"{destroyed.UnitName} 已損毀！");
 
-        // If a unit dies outside projectile flight (e.g. debug dig or fall), check immediately
         if (Phase == BattlePhase.PlayerTurn)
         {
             CheckWinLose();
@@ -729,14 +961,14 @@ public partial class BattleManager : Node2D
 
     private bool CheckWinLose()
     {
-        if (Phase == BattlePhase.BattleEnded)
+        if (Phase == BattlePhase.BattleEnded || Phase == BattlePhase.StageReward)
         {
             return true;
         }
 
         if (_playerTank.IsDead)
         {
-            FinishBattle(playerWon: false);
+            FinishRun(playerWon: false);
             return true;
         }
 
@@ -752,20 +984,74 @@ public partial class BattleManager : Node2D
 
         if (!anyEnemyAlive)
         {
-            FinishBattle(playerWon: true);
+            if (!Run.IsFinalStage && _rewardOverlay != null)
+            {
+                OpenStageRewardScreen();
+            }
+            else
+            {
+                FinishRun(playerWon: true);
+            }
             return true;
         }
 
         return false;
     }
 
-    private void FinishBattle(bool playerWon)
+    private void OpenStageRewardScreen()
+    {
+        Phase = BattlePhase.StageReward;
+        Run.PlayerCarriedHp = _playerTank.CurrentHp;
+        _playerTank.ControlsEnabled = false;
+        _playerTank.CancelCharge();
+        _trajectoryPreview.ClearPreview();
+        _enemyActionQueue.Clear();
+        _audioManager?.SetTreadMoving(false);
+        _audioManager?.PlayPaperStamp(isHeavyStamp: true);
+
+        EmitTurnStateChanged();
+        EmitSignal(SignalName.CardStateChanged);
+
+        List<CardData> cardChoices = Run.RollCardRewardChoices(3);
+        RelicData? relicOffer = Run.RollUnownedRelicOffer();
+        _rewardOverlay?.ShowRewards(
+            Run.CurrentStageIndex + 1,
+            RunManager.TotalStages,
+            _playerTank.CurrentHp,
+            _playerTank.MaxHp,
+            cardChoices,
+            relicOffer);
+    }
+
+    private void OnStageRewardConfirmed(CardData? pickedCard, RelicData? pickedRelic, int healAmount)
+    {
+        if (pickedCard != null)
+        {
+            Run.Deck.AddCardToMasterDeck(pickedCard);
+        }
+
+        if (pickedRelic != null)
+        {
+            Run.Relics.AddRelic(pickedRelic);
+        }
+
+        if (healAmount > 0)
+        {
+            Run.PlayerCarriedHp = Mathf.Min(_playerTank.MaxHp, Run.PlayerCarriedHp + healAmount);
+        }
+
+        Run.AdvanceToNextStage();
+        LoadCurrentStage(isFreshRun: false);
+    }
+
+    private void FinishRun(bool playerWon)
     {
         Phase = BattlePhase.BattleEnded;
         _playerTank.ControlsEnabled = false;
         _playerTank.CancelCharge();
         _trajectoryPreview.ClearPreview();
         _enemyActionQueue.Clear();
+        _hasPendingFollowUpShot = false;
 
         foreach (EnemyTankAI enemy in _enemies)
         {
@@ -776,8 +1062,19 @@ public partial class BattleManager : Node2D
         EmitSignal(SignalName.CardStateChanged);
         _audioManager?.SetTreadMoving(false);
         _audioManager?.PlayPaperStamp(isHeavyStamp: true);
-        EmitSignal(SignalName.BattleFinished, playerWon, TurnNumber, _playerTank.CurrentHp, _playerTank.MaxHp);
-        PublishNotice(playerWon ? "作戰通過！敵軍全滅！" : "戰車損毀！作戰失敗");
+        EmitSignal(SignalName.BattleFinished, playerWon, Run.TotalTurnsInRun, _playerTank.CurrentHp, _playerTank.MaxHp);
+
+        _resultOverlay?.ShowRunResult(
+            playerWon,
+            Run.CurrentStageIndex + 1,
+            RunManager.TotalStages,
+            Run.TotalTurnsInRun,
+            _playerTank.CurrentHp,
+            _playerTank.MaxHp,
+            Run.Deck.MasterDeck.Count,
+            Run.Relics.OwnedRelics.Count);
+
+        PublishNotice(playerWon ? "全關卡制霸！100分通關！" : $"戰車損毀！止步第 {Run.CurrentStageIndex + 1}/{RunManager.TotalStages} 關");
     }
 
     private void OnTankFallDamage(TankBase tank, int damage, float fallDistancePx)
@@ -833,7 +1130,7 @@ public partial class BattleManager : Node2D
             }
         }
 
-        _audioManager.SetTreadMoving(anyRolling && Phase != BattlePhase.BattleEnded);
+        _audioManager.SetTreadMoving(anyRolling && Phase != BattlePhase.BattleEnded && Phase != BattlePhase.StageReward);
     }
 
     private bool AreAllLivingTanksSettled()
@@ -865,7 +1162,7 @@ public partial class BattleManager : Node2D
 
     private void EmitTurnStateChanged()
     {
-        EmitSignal(SignalName.TurnStateChanged, TurnNumber, (int)Phase, CurrentAp, MaxApPerTurn, CurrentWind);
+        EmitSignal(SignalName.TurnStateChanged, TurnNumber, (int)Phase, CurrentAp, CurrentMaxApThisTurn, CurrentWind);
     }
 
     private void PublishNotice(string message)
@@ -884,44 +1181,6 @@ public partial class BattleManager : Node2D
         int picked = GD.RandRange(0, stepCount);
         float value = Config.WindMin + picked * Config.WindStep;
         return Mathf.Snapped(value, Config.WindStep);
-    }
-
-    private void PlaceUnitsOnTerrainSurface()
-    {
-        float playerY = _terrain.GetSurfaceY(PlayerSpawnX) - 20.0f;
-        _playerTank.GlobalPosition = new Vector2(PlayerSpawnX, playerY);
-
-        foreach (EnemyTankAI enemy in _enemies)
-        {
-            float spawnX = enemy.Archetype == EnemyArchetype.HeavyTurret ? TurretSpawnX : RoverSpawnX;
-            float spawnY = _terrain.GetSurfaceY(spawnX) - 20.0f;
-            enemy.GlobalPosition = new Vector2(spawnX, spawnY);
-        }
-    }
-
-    private void LoadDefaultDeckIfEmpty()
-    {
-        if (DeckCards.Count > 0)
-        {
-            return;
-        }
-
-        string[] paths =
-        {
-            "res://Resources/Cards/MainCannon.tres",
-            "res://Resources/Cards/WhiteoutBomb.tres",
-            "res://Resources/Cards/Protractor.tres",
-            "res://Resources/Cards/HighArcRedPen.tres"
-        };
-
-        foreach (string path in paths)
-        {
-            CardData? loaded = ResourceLoader.Load<CardData>(path);
-            if (loaded != null)
-            {
-                DeckCards.Add(loaded);
-            }
-        }
     }
 
     public static string FormatWindText(float wind)

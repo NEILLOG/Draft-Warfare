@@ -118,6 +118,30 @@ public partial class TankBase : CharacterBody2D
         }
     }
 
+    public void SetCurrentHp(int hp)
+    {
+        CurrentHp = Mathf.Clamp(hp, 0, MaxHp);
+        QueueRedraw();
+    }
+
+    public int Heal(int amount)
+    {
+        if (IsDead || amount <= 0)
+        {
+            return 0;
+        }
+
+        int prev = CurrentHp;
+        CurrentHp = Mathf.Min(MaxHp, CurrentHp + amount);
+        int actual = CurrentHp - prev;
+        if (actual > 0)
+        {
+            EmitSignal(SignalName.HealthChanged, CurrentHp, MaxHp, actual, "HEAL");
+            QueueRedraw();
+        }
+        return actual;
+    }
+
     public virtual void TakeDamage(int amount, string reason = "HIT", string? customCallout = null)
     {
         if (IsDead || amount <= 0)

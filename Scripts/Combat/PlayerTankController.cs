@@ -31,6 +31,8 @@ public partial class PlayerTankController : TankBase
     [Export] public bool CanFireNow { get; set; } = true;
     [Export] public float TurnMoveLimitPx { get; set; } = 240.0f;
 
+    public float EffectiveHighArcThresholdDeg { get; set; } = 55.0f;
+
     public bool IsCharging { get; private set; }
     public float ChargeRatio { get; private set; }
     public bool HasLastShot { get; private set; }
@@ -422,15 +424,16 @@ public partial class PlayerTankController : TankBase
             DrawString(font, maxPos + new Vector2(xOff, 0.0f), $"{Mathf.RoundToInt(ElevationMaxDeg)}°", HorizontalAlignment.Left, -1.0f, 10, PencilGrayColor);
         }
 
-        // High-arc threshold marker (55° 高拋線)
-        if (Config.HighArcThresholdDeg >= ElevationMinDeg && Config.HighArcThresholdDeg <= ElevationMaxDeg)
+        // High-arc threshold marker (updates dynamically with LongSetSquare relic!)
+        float highArcDeg = EffectiveHighArcThresholdDeg > 0.0f ? EffectiveHighArcThresholdDeg : Config.HighArcThresholdDeg;
+        if (highArcDeg >= ElevationMinDeg && highArcDeg <= ElevationMaxDeg)
         {
-            Vector2 highDir = BallisticMath.ComputeFireDirection(Config.HighArcThresholdDeg, FacingDirection);
+            Vector2 highDir = BallisticMath.ComputeFireDirection(highArcDeg, FacingDirection);
             DrawLine(pivot + highDir * (radius - 8.0f), pivot + highDir * (radius + 5.0f), CorrectionRedColor, 2.0f, true);
-            if (font != null && Mathf.Abs(ElevationDeg - Config.HighArcThresholdDeg) > 6.0f)
+            if (font != null && Mathf.Abs(ElevationDeg - highArcDeg) > 6.0f)
             {
                 Vector2 hLabelPos = pivot + highDir * (radius + 12.0f) + new Vector2(FacingDirection >= 0 ? 2.0f : -44.0f, 3.0f);
-                DrawString(font, hLabelPos, "55°高拋", HorizontalAlignment.Left, -1.0f, 10, CorrectionRedColor);
+                DrawString(font, hLabelPos, $"{Mathf.RoundToInt(highArcDeg)}°高拋", HorizontalAlignment.Left, -1.0f, 10, CorrectionRedColor);
             }
         }
 
@@ -446,7 +449,7 @@ public partial class PlayerTankController : TankBase
 
         // Current angle pointer + degree label
         Vector2 curDir = GetFireDirection();
-        bool isHighArc = ElevationDeg >= Config.HighArcThresholdDeg;
+        bool isHighArc = ElevationDeg >= highArcDeg;
         Color activeAngleColor = isHighArc ? CorrectionRedColor : PrimaryInkColor;
         DrawLine(pivot + curDir * (BarrelLength + 2.0f), pivot + curDir * (radius + 6.0f), activeAngleColor, 1.8f, true);
 

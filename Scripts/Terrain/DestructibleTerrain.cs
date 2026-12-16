@@ -31,6 +31,7 @@ public partial class DestructibleTerrain : Node2D
 
     private bool _textureDirty;
     private bool _collisionDirty;
+    private int _currentStageVariant;
 
     public int TerrainWidth => _width;
     public int TerrainHeight => _height;
@@ -45,16 +46,17 @@ public partial class DestructibleTerrain : Node2D
         _bitmapHeight = Mathf.CeilToInt((float)_height / CollisionDownscale);
 
         EnsureChildNodes();
-        ResetTerrain();
+        ResetTerrain(0);
     }
 
-    public void ResetTerrain()
+    public void ResetTerrain(int stageVariant = 0)
     {
+        _currentStageVariant = stageVariant;
         _rgbaBuffer = new byte[_width * _height * 4];
         _collisionBitMap = new Bitmap();
         _collisionBitMap.Create(new Vector2I(_bitmapWidth, _bitmapHeight));
 
-        GenerateDefaultHighlandsAndValleyMask();
+        GenerateStageTerrainMask(stageVariant);
 
         _maskImage = Image.CreateFromData(_width, _height, false, Image.Format.Rgba8, _rgbaBuffer);
         if (_maskTexture == null)
@@ -71,6 +73,85 @@ public partial class DestructibleTerrain : Node2D
         _collisionDirty = false;
 
         RebuildCollisionImmediate();
+    }
+
+    /// <summary>
+    /// Adds solid watercolor/washi-tape terrain back into the mask (used by WashiTapeRepair card).
+    /// </summary>
+    public void AddTerrainCircle(Vector2 worldPosition, float radius)
+    {
+        if (radius <= 0.5f)
+        {
+            return;
+        }
+
+        Vector2 localPos = ToLocal(worldPosition);
+        int cx = Mathf.RoundToInt(localPos.X);
+        int cy = Mathf.RoundToInt(localPos.Y);
+        int rInt = Mathf.CeilToInt(radius);
+        float rSq = radius * radius;
+
+        int minX = Mathf.Clamp(cx - rInt, 24, _width - 25);
+        int maxX = Mathf.Clamp(cx + rInt, 24, _width - 25);
+        int minY = Mathf.Clamp(cy - rInt, 140, _height - 25);
+        int maxY = Mathf.Clamp(cy + rInt, 140, _height - 25);
+
+        if (minX > maxX || minY > maxY)
+        {
+            return;
+        }
+
+        bool anyChanged = false;
+        for (int y = minY; y <= maxY; y++)
+        {
+            float dy = y - localPos.Y;
+            float dySq = dy * dy;
+            int rowOffset = y * _width * 4;
+            for (int x = minX; x <= maxX; x++)
+            {
+                float dx = x - localPos.X;
+                if (dx * dx + dySq <= rSq)
+                {
+                    int idx = rowOffset + x * 4;
+                    if (_rgbaBuffer[idx + 3] != 255)
+                    {
+                        _rgbaBuffer[idx] = 255;
+                        _rgbaBuffer[idx + 1] = 255;
+                        _rgbaBuffer[idx + 2] = 255;
+                        _rgbaBuffer[idx + 3] = 255;
+                        anyChanged = true;
+                    }
+                }
+            }
+        }
+
+        if (!anyChanged)
+        {
+            return;
+        }
+
+        int bMinX = Mathf.Clamp(minX / CollisionDownscale, 0, _bitmapWidth - 1);
+        int bMaxX = Mathf.Clamp(maxX / CollisionDownscale, 0, _bitmapWidth - 1);
+        int bMinY = Mathf.Clamp(minY / CollisionDownscale, 0, _bitmapHeight - 1);
+        int bMaxY = Mathf.Clamp(maxY / CollisionDownscale, 0, _bitmapHeight - 1);
+
+        for (int by = bMinY; by <= bMaxY; by++)
+        {
+            float sampleY = (by + 0.5f) * CollisionDownscale;
+            float dy = sampleY - localPos.Y;
+            float dySq = dy * dy;
+            for (int bx = bMinX; bx <= bMaxX; bx++)
+            {
+                float sampleX = (bx + 0.5f) * CollisionDownscale;
+                float dx = sampleX - localPos.X;
+                if (dx * dx + dySq <= rSq)
+                {
+                    _collisionBitMap.SetBit(bx, by, true);
+                }
+            }
+        }
+
+        ScheduleMaskAndCollisionRefresh();
     }
 
     public void CarveCircle(Vector2 worldPosition, float radius)
@@ -209,16 +290,13 @@ public partial class DestructibleTerrain : Node2D
         _collisionBody.CollisionMask = 0;
     }
 
-    private void GenerateDefaultHighlandsAndValleyMask()
+    private void GenerateStageTerrainMask(int stageVariant)
     {
-        // Classic 1920x1080 artillery silhouette:
-        // Left highland (player start), central valley with gentle hillock, right highland (target/enemy ledge),
-        // with natural cut-out paper bottom edge (~y=990..1025) so deep craters can open into the abyss.
         for (int x = 0; x < _width; x++)
         {
             float nx = x / (float)_width;
-            float topY = EvaluateTopSurfaceY(nx);
-            float bottomY = EvaluateBottomUndersideY(nx);
+            float topY = EvaluateTopSurfaceY(nx, stageVariant);
+            float bottomY = EvaluateBottomUndersideY(nx, stageVariant);
 
             int yStart = Mathf.Clamp(Mathf.RoundToInt(topY), 160, _height - 60);
             int yEnd = Mathf.Clamp(Mathf.RoundToInt(bottomY), yStart + 40, _height - 20);
@@ -253,43 +331,48 @@ public partial class DestructibleTerrain : Node2D
         }
     }
 
-    private static float EvaluateTopSurfaceY(float nx)
+    private static float EvaluateTopSurfaceY(float nx, int stageVariant)
     {
-        // Base height around y = 780 (valley floor)
+        if (stageVariant == 1)
+        {
+            // Stage 2 (Elite): Twin steep highlands with a tall central tactical peak (rewards high-arc shots!)
+            float y2 = 815.0f;
+            y2 -= 240.0f * Gaussian(nx, 0.16f, 0.12f);
+            y2 -= 225.0f * Gaussian(nx, 0.48f, 0.085f);
+            y2 -= 270.0f * Gaussian(nx, 0.80f, 0.15f);
+            y2 += Mathf.Sin(nx * Mathf.Tau * 6.0f) * 9.0f;
+            return y2;
+        }
+
+        if (stageVariant >= 2)
+        {
+            // Stage 3 (Exam Boss): Player ridge vs. elevated fortress plateau over a deep central chasm
+            float y3 = 835.0f;
+            y3 -= 250.0f * Gaussian(nx, 0.16f, 0.13f);
+            y3 -= 110.0f * Gaussian(nx, 0.44f, 0.06f);
+            y3 -= 295.0f * Gaussian(nx, 0.78f, 0.17f);
+            y3 += Mathf.Cos(nx * Mathf.Tau * 8.0f) * 7.0f;
+            return y3;
+        }
+
+        // Stage 1 (Default): Left highland, gentle central valley, right highland
         float y = 795.0f;
-
-        // Left highland plateau (centered ~0.18)
-        float leftPlateau = Gaussian(nx, 0.17f, 0.14f);
-        y -= 235.0f * leftPlateau;
-
-        // Gentle left shoulder slope into valley
-        float leftShoulder = Gaussian(nx, 0.33f, 0.08f);
-        y -= 65.0f * leftShoulder;
-
-        // Subtle central hillock inside the valley
-        float centerMound = Gaussian(nx, 0.51f, 0.075f);
-        y -= 60.0f * centerMound;
-
-        // Right highland ridge (centered ~0.82)
-        float rightPlateau = Gaussian(nx, 0.82f, 0.145f);
-        y -= 255.0f * rightPlateau;
-
-        // Slight organic hand-drawn undulation
+        y -= 235.0f * Gaussian(nx, 0.17f, 0.14f);
+        y -= 65.0f * Gaussian(nx, 0.33f, 0.08f);
+        y -= 60.0f * Gaussian(nx, 0.51f, 0.075f);
+        y -= 255.0f * Gaussian(nx, 0.82f, 0.145f);
         y += Mathf.Sin(nx * Mathf.Tau * 5.0f) * 10.0f;
         y += Mathf.Cos(nx * Mathf.Tau * 11.0f + 0.7f) * 5.0f;
-
         return y;
     }
 
-    private static float EvaluateBottomUndersideY(float nx)
+    private static float EvaluateBottomUndersideY(float nx, int stageVariant)
     {
-        // Floating draft-island underside around y = 985..1025
-        // Slightly thinner under right cliff so big craters can punch through to the abyss!
-        float underside = 1005.0f
-            - 28.0f * Gaussian(nx, 0.76f, 0.09f)
+        float thinBridge = stageVariant >= 1 ? 55.0f * Gaussian(nx, 0.68f, 0.08f) : 28.0f * Gaussian(nx, 0.76f, 0.09f);
+        return 1005.0f
+            - thinBridge
             + Mathf.Sin(nx * Mathf.Tau * 3.0f + 0.4f) * 14.0f
             + Mathf.Cos(nx * Mathf.Tau * 7.0f) * 6.0f;
-        return underside;
     }
 
     private static float Gaussian(float x, float mean, float sigma)
