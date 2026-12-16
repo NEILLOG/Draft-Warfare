@@ -4,13 +4,54 @@ using Godot;
 
 namespace DraftWarfare.Core;
 
+public enum MapNodeKind
+{
+    NormalBattle = 0,
+    EliteBattle = 1,
+    Shop = 2,
+    RestStation = 3,
+    BossBattle = 4
+}
+
+public sealed class MapNodeInfo
+{
+    public MapNodeInfo(
+        string nodeId,
+        int column,
+        int lane,
+        MapNodeKind kind,
+        string title,
+        string subtitle,
+        int terrainVariant)
+    {
+        NodeId = nodeId;
+        Column = column;
+        Lane = lane;
+        Kind = kind;
+        Title = title;
+        Subtitle = subtitle;
+        TerrainVariant = terrainVariant;
+    }
+
+    public string NodeId { get; }
+    public int Column { get; } // 0..4
+    public int Lane { get; }   // 0 = center/top, 1 = bottom
+    public MapNodeKind Kind { get; }
+    public string Title { get; }
+    public string Subtitle { get; }
+    public int TerrainVariant { get; }
+    public bool Completed { get; set; }
+}
+
 /// <summary>
-/// Tracks persistent 3-stage Roguelike Mini-Run state (A1-04):
-/// stage progression, carried player HP, MasterDeck, Relics, reward pools, and enemy encounters.
+/// Tracks full M3 / Beta Run state (B1~B4):
+/// - 5-column branching draft-paper map (Normal / Elite / Shop / Rest / Final Exam Boss)
+/// - 2-tank squad HP persistence (SV-01 Heavy Tiger + SV-02 Scout Mortar)
+/// - Draft Coin economy, 16-card catalog, 5 relics, and SaveManager profile persistence.
 /// </summary>
 public sealed class RunManager
 {
-    public const int TotalStages = 3;
+    public const int TotalMapColumns = 5;
 
     public readonly struct EnemySpawnSpec
     {
@@ -30,10 +71,16 @@ public sealed class RunManager
 
     public DeckManager Deck { get; } = new();
     public RelicManager Relics { get; } = new();
+    public SaveManager Save { get; } = new();
 
-    public int CurrentStageIndex { get; private set; }
+    public int CurrentColumn { get; private set; }
+    public MapNodeInfo? ActiveNode { get; private set; }
+    public IReadOnlyList<MapNodeInfo> MapNodes => _mapNodes;
+
     public int TotalTurnsInRun { get; set; }
-    public int PlayerCarriedHp { get; set; } = 100;
+    public int Coins { get; private set; }
+    public int[] SquadCarriedHp { get; } = { 100, 75 };
+    public int[] SquadMaxHp { get; } = { 100, 75 };
 
     public CardData? PermanentMainCannon { get; private set; }
     public IReadOnlyList<CardData> CollectibleCardPool => _collectibleCardPool;
@@ -41,9 +88,11 @@ public sealed class RunManager
 
     private readonly List<CardData> _collectibleCardPool = new();
     private readonly List<RelicData> _relicPool = new();
+    private readonly List<MapNodeInfo> _mapNodes = new();
 
     public void LoadCatalogs()
     {
+        Save.Load();
         PermanentMainCannon = ResourceLoader.Load<CardData>("res://Resources/Cards/MainCannon.tres");
 
         _collectibleCardPool.Clear();
@@ -57,7 +106,13 @@ public sealed class RunManager
             "res://Resources/Cards/HeavyEraser.tres",
             "res://Resources/Cards/WashiTapeRepair.tres",
             "res://Resources/Cards/DraftRedraw.tres",
-            "res://Resources/Cards/DoubleNotes.tres"
+            "res://Resources/Cards/DoubleNotes.tres",
+            "res://Resources/Cards/ArmorPiercer.tres",
+            "res://Resources/Cards/ClusterInk.tres",
+            "res://Resources/Cards/PaperShield.tres",
+            "res://Resources/Cards/OverchargeInk.tres",
+            "res://Resources/Cards/SquadRelay.tres",
+            "res://Resources/Cards/GravityAnchor.tres"
         };
 
         foreach (string path in cardPaths)
@@ -89,71 +144,162 @@ public sealed class RunManager
         }
     }
 
-    public void StartNewRun(int playerMaxHp)
+    public void StartNewRun(int sv01MaxHp = 100, int sv02MaxHp = 75)
     {
         if (PermanentMainCannon == null || _collectibleCardPool.Count == 0)
         {
             LoadCatalogs();
         }
 
-        CurrentStageIndex = 0;
+        CurrentColumn = 0;
+        ActiveNode = null;
         TotalTurnsInRun = 0;
-        PlayerCarriedHp = playerMaxHp;
-        Relics.Clear();
+        Coins = 35;
 
-        // Starter 7-card deck offering immediate variety across high-arc, terrain destruction, and utility
+        SquadMaxHp[0] = sv01MaxHp;
+        SquadMaxHp[1] = sv02MaxHp;
+        SquadCarriedHp[0] = sv01MaxHp;
+        SquadCarriedHp[1] = sv02MaxHp;
+
+        Relics.Clear();
+        BuildBranchingMap();
+
+        // Starter 8-card squad deck spanning core PoC + Alpha + Beta cards
         var starterDeck = new List<CardData>();
         AddStarterById(starterDeck, "whiteout_bomb", 2);
         AddStarterById(starterDeck, "protractor", 1);
         AddStarterById(starterDeck, "high_arc_red_pen", 2);
         AddStarterById(starterDeck, "wind_needle", 1);
         AddStarterById(starterDeck, "washi_tape_repair", 1);
+        AddStarterById(starterDeck, "paper_shield", 1);
 
         if (PermanentMainCannon != null)
         {
             Deck.InitializeRunDeck(PermanentMainCannon, starterDeck);
         }
+
+        Save.RecordRunStarted();
     }
 
-    public bool IsFinalStage => CurrentStageIndex >= TotalStages - 1;
-
-    public void AdvanceToNextStage()
+    public void AddCoins(int amount)
     {
-        if (CurrentStageIndex < TotalStages - 1)
+        if (amount > 0)
         {
-            CurrentStageIndex++;
+            Coins += amount;
         }
     }
 
-    public string GetStageTitle()
+    public bool TrySpendCoins(int amount)
     {
-        return CurrentStageIndex switch
+        if (amount <= 0)
         {
-            0 => "第 1/3 關 · 草稿山谷遭遇戰",
-            1 => "第 2/3 關 · 雙重高地防線 [菁英]",
-            _ => "第 3/3 關 · 紅筆教官要塞 [BOSS]"
+            return true;
+        }
+
+        if (Coins < amount)
+        {
+            return false;
+        }
+
+        Coins -= amount;
+        return true;
+    }
+
+    public void HealLivingSquad(int amount)
+    {
+        for (int i = 0; i < SquadCarriedHp.Length; i++)
+        {
+            if (SquadCarriedHp[i] > 0)
+            {
+                SquadCarriedHp[i] = Mathf.Min(SquadMaxHp[i], SquadCarriedHp[i] + amount);
+            }
+        }
+    }
+
+    public void SelectNode(MapNodeInfo node)
+    {
+        ActiveNode = node;
+        CurrentColumn = node.Column;
+    }
+
+    public void MarkActiveNodeCompleted()
+    {
+        if (ActiveNode != null)
+        {
+            ActiveNode.Completed = true;
+            CurrentColumn = Mathf.Min(TotalMapColumns, ActiveNode.Column + 1);
+        }
+    }
+
+    public bool IsBossNode => ActiveNode != null && ActiveNode.Kind == MapNodeKind.BossBattle;
+
+    public List<MapNodeInfo> GetNodesInColumn(int col)
+    {
+        var list = new List<MapNodeInfo>();
+        foreach (MapNodeInfo n in _mapNodes)
+        {
+            if (n.Column == col)
+            {
+                list.Add(n);
+            }
+        }
+        return list;
+    }
+
+    public string GetCurrentStageTitle()
+    {
+        if (ActiveNode == null)
+        {
+            return "第 1/5 站 · 草稿山谷遭遇戰";
+        }
+
+        return $"第 {ActiveNode.Column + 1}/{TotalMapColumns} 站 · {ActiveNode.Title}";
+    }
+
+    public int GetCurrentTerrainVariant()
+    {
+        return ActiveNode?.TerrainVariant ?? 0;
+    }
+
+    public int GetClearCoinReward()
+    {
+        return ActiveNode?.Kind switch
+        {
+            MapNodeKind.EliteBattle => 55,
+            MapNodeKind.BossBattle => 90,
+            _ => 35
         };
     }
 
-    public IReadOnlyList<EnemySpawnSpec> GetCurrentStageEnemySpecs()
+    public IReadOnlyList<EnemySpawnSpec> GetCurrentNodeEnemySpecs()
     {
-        return CurrentStageIndex switch
+        if (ActiveNode == null || ActiveNode.Column == 0)
         {
-            0 => new[]
+            return new[]
             {
                 new EnemySpawnSpec("res://Scenes/Entities/EnemyTurret.tscn", 1560.0f, 70),
                 new EnemySpawnSpec("res://Scenes/Entities/EnemyRover.tscn", 1240.0f, 50)
-            },
-            1 => new[]
+            };
+        }
+
+        return ActiveNode.Kind switch
+        {
+            MapNodeKind.EliteBattle => new[]
             {
-                new EnemySpawnSpec("res://Scenes/Entities/EnemyTurret.tscn", 1620.0f, 80, "菁英重砲台"),
-                new EnemySpawnSpec("res://Scenes/Entities/EnemyRover.tscn", 1340.0f, 55, "前鋒小車 A"),
-                new EnemySpawnSpec("res://Scenes/Entities/EnemyRover.tscn", 1040.0f, 55, "前鋒小車 B")
+                new EnemySpawnSpec("res://Scenes/Entities/EnemyTurret.tscn", 1620.0f, 90, "菁英重砲台"),
+                new EnemySpawnSpec("res://Scenes/Entities/EnemyRover.tscn", 1320.0f, 60, "前鋒小車 A"),
+                new EnemySpawnSpec("res://Scenes/Entities/EnemyRover.tscn", 1020.0f, 60, "前鋒小車 B")
+            },
+            MapNodeKind.BossBattle => new[]
+            {
+                new EnemySpawnSpec("res://Scenes/Entities/EnemyBoss.tscn", 1580.0f, 180, "期末大考教官要塞"),
+                new EnemySpawnSpec("res://Scenes/Entities/EnemyRover.tscn", 1210.0f, 65, "教官護衛車")
             },
             _ => new[]
             {
-                new EnemySpawnSpec("res://Scenes/Entities/EnemyBoss.tscn", 1560.0f, 140, "隨堂考教官要塞"),
-                new EnemySpawnSpec("res://Scenes/Entities/EnemyRover.tscn", 1220.0f, 55, "教官護衛車")
+                new EnemySpawnSpec("res://Scenes/Entities/EnemyTurret.tscn", 1540.0f, 80, "守備重砲台"),
+                new EnemySpawnSpec("res://Scenes/Entities/EnemyRover.tscn", 1220.0f, 55, "巡邏小車"),
+                new EnemySpawnSpec("res://Scenes/Entities/EnemyTurret.tscn", 980.0f, 65, "中路碉堡")
             }
         };
     }
@@ -190,6 +336,23 @@ public sealed class RunManager
         }
 
         return candidates[GD.RandRange(0, candidates.Count - 1)];
+    }
+
+    private void BuildBranchingMap()
+    {
+        _mapNodes.Clear();
+        _mapNodes.Add(new MapNodeInfo("c0", 0, 0, MapNodeKind.NormalBattle, "草稿山谷遭遇戰", "普通戰｜+35金幣+加卡", 0));
+
+        _mapNodes.Add(new MapNodeInfo("c1_top", 1, 0, MapNodeKind.EliteBattle, "雙塔吊橋防線", "菁英戰｜高金幣+必得遺物", 1));
+        _mapNodes.Add(new MapNodeInfo("c1_bot", 1, 1, MapNodeKind.Shop, "紅筆批改商店", "買卡／強化+／刪牌／修車", 0));
+
+        _mapNodes.Add(new MapNodeInfo("c2_top", 2, 0, MapNodeKind.NormalBattle, "階梯山脊突襲", "普通戰｜+35金幣+加卡", 2));
+        _mapNodes.Add(new MapNodeInfo("c2_bot", 2, 1, MapNodeKind.RestStation, "草稿維修站", "免費全隊+40HP 或 免費強化1張卡", 0));
+
+        _mapNodes.Add(new MapNodeInfo("c3_top", 3, 0, MapNodeKind.Shop, "考前批改商店", "Boss前最後補強／強化／遺物", 0));
+        _mapNodes.Add(new MapNodeInfo("c3_bot", 3, 1, MapNodeKind.EliteBattle, "懸崖重砲菁英", "菁英戰｜高風險高報酬", 1));
+
+        _mapNodes.Add(new MapNodeInfo("c4_boss", 4, 0, MapNodeKind.BossBattle, "期末大考教官要塞", "最終雙階段 BOSS 戰！", 2));
     }
 
     private void AddStarterById(List<CardData> target, string cardId, int copies)

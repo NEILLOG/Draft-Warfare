@@ -30,9 +30,11 @@ public partial class TankBase : CharacterBody2D
     [Export] public float BlastHitboxRadius { get; set; } = 24.0f;
     [Export] public float MaxStepUpPx { get; set; } = 16.0f;
     [Export] public float ClimbAngleMaxDeg { get; set; } = 72.0f;
+    [Export] public float FallDamageResistance { get; set; } = 0.0f;
     [Export] public bool ShowInlineDamageTag { get; set; } = false;
 
     public int CurrentHp { get; protected set; }
+    public int CurrentShield { get; protected set; }
     public bool IsDead => CurrentHp <= 0;
     public int FacingDirection { get; protected set; } = 1;
     public float ElevationDeg { get; protected set; } = 45.0f;
@@ -51,11 +53,14 @@ public partial class TankBase : CharacterBody2D
     private string _lastDamageTag = string.Empty;
     private float _damageTagTimer;
 
-    // Muzzle flash + barrel recoil kickback + animated tread wheel spin
+    // Muzzle flash + barrel recoil kickback + animated tread wheel spin + 3-ray slope suspension
     private float _muzzleFlashTimer;
     private float _muzzleFlashDuration = 0.18f;
     private float _muzzleFlashIntensity = 1.0f;
     private float _wheelSpinAngle;
+    protected float ChassisTiltRad { get; private set; }
+    protected float SuspensionBounceY { get; private set; }
+    private float _suspensionVelY;
     protected float BarrelRecoilOffsetPx =>
         _muzzleFlashTimer > 0.0f ? (_muzzleFlashTimer / _muzzleFlashDuration) * 6.0f * _muzzleFlashIntensity : 0.0f;
 
@@ -77,6 +82,7 @@ public partial class TankBase : CharacterBody2D
     public virtual void ResetTankState()
     {
         CurrentHp = MaxHp;
+        CurrentShield = 0;
         FacingDirection = InitialFacingDirection >= 0 ? 1 : -1;
         ElevationDeg = Mathf.Clamp(InitialElevationDeg, ElevationMinDeg, ElevationMaxDeg);
         Velocity = Vector2.Zero;
@@ -86,9 +92,23 @@ public partial class TankBase : CharacterBody2D
         _hitFlashTimer = 0.0f;
         _damageTagTimer = 0.0f;
         _muzzleFlashTimer = 0.0f;
+        ChassisTiltRad = 0.0f;
+        SuspensionBounceY = 0.0f;
+        _suspensionVelY = 0.0f;
         _lastDamageTag = string.Empty;
         Visible = true;
         SetCollisionLayerValue(IsPlayerTeam ? 2 : 3, true);
+        QueueRedraw();
+    }
+
+    public void AddShield(int amount)
+    {
+        if (IsDead || amount <= 0)
+        {
+            return;
+        }
+
+        CurrentShield = Mathf.Min(60, CurrentShield + amount);
         QueueRedraw();
     }
 
@@ -97,6 +117,7 @@ public partial class TankBase : CharacterBody2D
         _muzzleFlashIntensity = Mathf.Clamp(intensity, 0.7f, 1.5f);
         _muzzleFlashDuration = 0.18f;
         _muzzleFlashTimer = _muzzleFlashDuration;
+        _suspensionVelY += 42.0f * _muzzleFlashIntensity; // Recoil dips suspension downward
         QueueRedraw();
     }
 
@@ -166,14 +187,32 @@ public partial class TankBase : CharacterBody2D
             return;
         }
 
+        int incoming = amount;
+        if (reason == "FALL" && FallDamageResistance > 0.0f)
+        {
+            incoming = Mathf.Max(1, Mathf.RoundToInt(incoming * (1.0f - FallDamageResistance)));
+        }
+
+        // Origami Paper Shield absorbs non-abyss damage first
+        if (reason != "ABYSS" && CurrentShield > 0)
+        {
+            int absorbed = Mathf.Min(CurrentShield, incoming);
+            CurrentShield -= absorbed;
+            incoming -= absorbed;
+        }
+
         int prevHp = CurrentHp;
-        CurrentHp = Mathf.Max(0, CurrentHp - amount);
+        if (incoming > 0)
+        {
+            CurrentHp = Mathf.Max(0, CurrentHp - incoming);
+        }
         int actualDelta = CurrentHp - prevHp;
 
         _hitFlashTimer = 0.24f;
         _lastDamageTag = !string.IsNullOrEmpty(customCallout) ? customCallout :
-                         reason == "FALL" ? $"-{amount} 墜落!" :
-                         reason == "ABYSS" ? "墜出邊界!" : $"-{amount}";
+                         reason == "FALL" ? $"-{incoming} 墜落!" :
+                         reason == "ABYSS" ? "墜出邊界!" :
+                         incoming == 0 ? "護盾抵擋!" : $"-{incoming}";
         _damageTagTimer = !string.IsNullOrEmpty(customCallout) ? 1.65f : 1.15f;
 
         EmitSignal(SignalName.HealthChanged, CurrentHp, MaxHp, actualDelta, reason);
@@ -273,6 +312,61 @@ public partial class TankBase : CharacterBody2D
         }
 
         UpdateFallDamageTracking();
+        UpdateThreeRaySuspension(dt);
+    }
+
+    /// <summary>
+    /// Three-ray downward terrain probe (left/center/right) tilts the tank chassis smoothly along hills
+    /// and drives spring-damped landing/recoil suspension compression (B1).
+    /// </summary>
+    private void UpdateThreeRaySuspension(float dt)
+    {
+        float targetTilt = 0.0f;
+        if (IsOnFloor())
+        {
+            PhysicsDirectSpaceState2D? space = GetWorld2D()?.DirectSpaceState;
+            if (space != null)
+            {
+                bool hitL = ProbeGroundY(space, GlobalPosition + new Vector2(-16.0f, -6.0f), out float yL);
+                bool hitR = ProbeGroundY(space, GlobalPosition + new Vector2(16.0f, -6.0f), out float yR);
+                if (hitL && hitR)
+                {
+                    targetTilt = Mathf.Clamp(Mathf.Atan2(yR - yL, 32.0f), Mathf.DegToRad(-26.0f), Mathf.DegToRad(26.0f));
+                }
+            }
+        }
+
+        float prevTilt = ChassisTiltRad;
+        ChassisTiltRad = Mathf.Lerp(ChassisTiltRad, targetTilt, Mathf.Clamp(dt * 11.0f, 0.0f, 1.0f));
+
+        // Spring-damper vertical bounce
+        float prevBounce = SuspensionBounceY;
+        const float stiffness = 190.0f;
+        const float damping = 16.0f;
+        float accel = -stiffness * SuspensionBounceY - damping * _suspensionVelY;
+        _suspensionVelY += accel * dt;
+        SuspensionBounceY = Mathf.Clamp(SuspensionBounceY + _suspensionVelY * dt, -5.0f, 6.0f);
+
+        if (Mathf.Abs(ChassisTiltRad - prevTilt) > 0.002f || Mathf.Abs(SuspensionBounceY - prevBounce) > 0.04f)
+        {
+            QueueRedraw();
+        }
+    }
+
+    private static bool ProbeGroundY(PhysicsDirectSpaceState2D space, Vector2 origin, out float hitY)
+    {
+        var query = PhysicsRayQueryParameters2D.Create(origin, origin + new Vector2(0.0f, 36.0f), 1u);
+        query.CollideWithAreas = false;
+        query.CollideWithBodies = true;
+        Godot.Collections.Dictionary res = space.IntersectRay(query);
+        if (res.Count > 0 && res.TryGetValue("position", out Variant posVar))
+        {
+            hitY = posVar.AsVector2().Y;
+            return true;
+        }
+
+        hitY = origin.Y + 20.0f;
+        return false;
     }
 
     private void UpdateFallDamageTracking()
@@ -298,6 +392,7 @@ public partial class TankBase : CharacterBody2D
             }
             else if (!_wasOnFloor)
             {
+                _suspensionVelY += 55.0f; // Landing compresses suspension springs
                 float fallDistance = GlobalPosition.Y - _airbornePeakY;
                 int fallDamage = Config.CalculateFallDamage(fallDistance);
                 if (fallDamage > 0)
@@ -409,6 +504,9 @@ public partial class TankBase : CharacterBody2D
         // Hand-inked muzzle flame + expanding smoke puffs
         DrawMuzzleFlashEffect(pivot + fireDir * BarrelLength, fireDir);
 
+        // 2~4. Chassis, Turret & Spinning Treads tilted by 3-ray slope suspension
+        DrawSetTransform(new Vector2(0.0f, SuspensionBounceY), ChassisTiltRad, Vector2.One);
+
         // 2. Stubby Turret Dome (SV-01 Chubby Tiger silhouette)
         var turretRect = new Rect2(-13.0f, -20.0f, 26.0f, 14.0f);
         DrawRect(turretRect, fillWash, true);
@@ -452,6 +550,16 @@ public partial class TankBase : CharacterBody2D
             DrawCircle(wc, 3.6f, fillWash);
             DrawArc(wc, 3.6f, 0.0f, Mathf.Tau, 12, stroke, 1.8f, true);
             DrawLine(wc - spoke, wc + spoke, stroke, 1.3f, true);
+        }
+
+        // Reset local transform so overhead HP bar, origami shield, and protractor stay perfectly level
+        DrawSetTransform(Vector2.Zero, 0.0f, Vector2.One);
+
+        // Origami Paper Shield visual aura when shielded
+        if (CurrentShield > 0 && !IsDead)
+        {
+            DrawArc(new Vector2(0.0f, -4.0f), 31.0f, Mathf.Pi * 0.92f, Mathf.Tau + 0.25f, 20, PrimaryInkColor, 2.2f, true);
+            DrawArc(new Vector2(0.0f, -4.0f), 34.0f, Mathf.Pi * 1.05f, Mathf.Tau - 0.05f, 16, new Color(PrimaryInkColor.R, PrimaryInkColor.G, PrimaryInkColor.B, 0.45f), 1.3f, true);
         }
 
         // 5. Destroyed cross-out scribble (teacher red-pen X)
@@ -547,13 +655,15 @@ public partial class TankBase : CharacterBody2D
         Font? font = FontPalette.MainFont;
         if (font != null)
         {
-            string hpLabel = $"{CurrentHp}/{MaxHp}";
+            string hpLabel = CurrentShield > 0
+                ? $"{CurrentHp}/{MaxHp} (+{CurrentShield})"
+                : $"{CurrentHp}/{MaxHp}";
             DrawString(
                 font,
-                new Vector2(-barWidth * 0.5f, -39.0f),
+                new Vector2(-56.0f, -39.0f),
                 hpLabel,
                 HorizontalAlignment.Center,
-                barWidth,
+                112.0f,
                 13,
                 IsDead ? PencilGrayColor : teamColor);
 

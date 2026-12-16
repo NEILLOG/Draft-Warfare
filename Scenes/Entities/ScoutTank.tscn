@@ -1,0 +1,32 @@
+[gd_scene load_steps=4 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Combat/PlayerTankController.cs" id="1_player_ctrl"]
+[ext_resource type="Resource" path="res://Resources/GameConfig.tres" id="2_game_config"]
+
+[sub_resource type="CapsuleShape2D" id="CapsuleShape2D_scout"]
+radius = 12.0
+height = 38.0
+
+[node name="ScoutTank" type="CharacterBody2D"]
+collision_layer = 2
+collision_mask = 1
+script = ExtResource("1_player_ctrl")
+Config = ExtResource("2_game_config")
+UnitName = "SV-02 鉛筆偵察車"
+MaxHp = 75
+MoveSpeed = 185.0
+ElevationMinDeg = 25.0
+ElevationMaxDeg = 80.0
+InitialElevationDeg = 54.0
+InitialFacingDirection = 1
+IsPlayerTeam = true
+BarrelLength = 38.0
+VehicleKind = 1
+IsActiveSquadUnit = false
+TurnMoveLimitPx = 350.0
+FuelRegenPerTurnPx = 200.0
+HighArcBonusOffsetDeg = -5.0
+
+[node name="CollisionShape" type="CollisionShape2D" parent="."]
+rotation = 1.5708
+shape = SubResource("CapsuleShape2D_scout")

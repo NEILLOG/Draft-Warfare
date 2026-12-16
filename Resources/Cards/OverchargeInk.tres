@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="CardData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Cards/CardData.cs" id="1_card_data"]
+
+[resource]
+script = ExtResource("1_card_data")
+CardId = "overcharge_ink"
+DisplayName = "超載墨水"
+ShortTag = "賣血+2AP"
+Description = "立即+2AP｜自損8HP"
+Kind = 1
+ApCost = 0
+BaseDamage = 0
+BlastRadius = 0.0
+WindScale = 1.0
+GravityScale = 1.0
+MaxUsesPerTurn = 1
+SpecialEffect = 11
+IsDefaultWeapon = false
+ShopPrice = 55
+AccentColor = Color(0.784314, 0.196078, 0.156863, 1)

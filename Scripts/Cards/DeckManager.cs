@@ -35,6 +35,34 @@ public sealed class DeckManager
         _masterDeck.Add(card);
     }
 
+    public bool UpgradeMasterCardAt(int masterIndex)
+    {
+        if (masterIndex < 0 || masterIndex >= _masterDeck.Count)
+        {
+            return false;
+        }
+
+        CardData original = _masterDeck[masterIndex];
+        if (original.IsUpgraded)
+        {
+            return false;
+        }
+
+        _masterDeck[masterIndex] = original.CreateUpgradedCopy();
+        return true;
+    }
+
+    public bool RemoveMasterCardAt(int masterIndex)
+    {
+        if (masterIndex < 0 || masterIndex >= _masterDeck.Count || _masterDeck.Count <= 3)
+        {
+            return false;
+        }
+
+        _masterDeck.RemoveAt(masterIndex);
+        return true;
+    }
+
     public void StartBattleShuffle()
     {
         _drawPile.Clear();

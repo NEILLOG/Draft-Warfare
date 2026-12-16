@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="CardData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Cards/CardData.cs" id="1_card_data"]
+
+[resource]
+script = ExtResource("1_card_data")
+CardId = "cluster_ink"
+DisplayName = "墨水集束彈"
+ShortTag = "5連覆蓋"
+Description = "最高點分裂5彈｜各傷11"
+Kind = 0
+ApCost = 3
+BaseDamage = 11
+BlastRadius = 20.0
+WindScale = 1.0
+GravityScale = 1.0
+MaxUsesPerTurn = 0
+SpecialEffect = 9
+IsDefaultWeapon = false
+ShopPrice = 65
+AccentColor = Color(0.784314, 0.196078, 0.156863, 1)

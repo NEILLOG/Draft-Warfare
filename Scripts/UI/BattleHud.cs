@@ -22,6 +22,8 @@ public partial class BattleHud : Control
     private GameConfig _config = GameConfig.CreateDefault();
 
     private readonly List<Button> _slotButtons = new();
+    private readonly List<Button> _squadButtons = new();
+    private Button? _refuelButton;
     private Button? _endTurnButton;
     private Button? _volDownButton;
     private Button? _volUpButton;
@@ -96,6 +98,13 @@ public partial class BattleHud : Control
         }
         _slotButtons.Clear();
 
+        foreach (Button btn in _squadButtons)
+        {
+            btn.QueueFree();
+        }
+        _squadButtons.Clear();
+
+        FreeButtonIfValid(ref _refuelButton);
         FreeButtonIfValid(ref _endTurnButton);
         FreeButtonIfValid(ref _volDownButton);
         FreeButtonIfValid(ref _volUpButton);
@@ -114,6 +123,13 @@ public partial class BattleHud : Control
             _slotButtons.Add(btn);
         }
 
+        for (int i = 0; i < _battleManager.Squad.Count; i++)
+        {
+            int squadIdx = i;
+            _squadButtons.Add(CreateTransparentHudButton($"SquadSwitchButton_{i}", () => _battleManager?.SwitchActiveSquadUnit(squadIdx)));
+        }
+
+        _refuelButton = CreateTransparentHudButton("EmergencyRefuelButton", () => _battleManager?.TryEmergencyRefuel());
         _endTurnButton = CreateTransparentHudButton("EndTurnStampButton", () => _battleManager?.EndPlayerTurn());
         _volDownButton = CreateTransparentHudButton("VolDownButton", () => _battleManager?.Audio?.StepMasterVolume(-0.1f));
         _volUpButton = CreateTransparentHudButton("VolUpButton", () => _battleManager?.Audio?.StepMasterVolume(0.1f));
@@ -195,7 +211,7 @@ public partial class BattleHud : Control
 
         if (_volDownButton != null && _volUpButton != null && _muteButton != null)
         {
-            const float vx = 372.0f;
+            const float vx = 446.0f;
             const float vy = 18.0f;
             _muteButton.Position = new Vector2(vx, vy);
             _muteButton.Size = new Vector2(86.0f, 26.0f);
@@ -203,6 +219,18 @@ public partial class BattleHud : Control
             _volDownButton.Size = new Vector2(26.0f, 26.0f);
             _volUpButton.Position = new Vector2(vx + 122.0f, vy);
             _volUpButton.Size = new Vector2(26.0f, 26.0f);
+        }
+
+        for (int i = 0; i < _squadButtons.Count; i++)
+        {
+            _squadButtons[i].Position = new Vector2(30.0f + i * 116.0f, 62.0f);
+            _squadButtons[i].Size = new Vector2(110.0f, 24.0f);
+        }
+
+        if (_refuelButton != null && IsInstanceValid(_refuelButton))
+        {
+            _refuelButton.Position = new Vector2(268.0f, 62.0f);
+            _refuelButton.Size = new Vector2(102.0f, 24.0f);
         }
     }
 
@@ -228,6 +256,16 @@ public partial class BattleHud : Control
         if (_endTurnButton != null && IsInstanceValid(_endTurnButton))
         {
             _endTurnButton.Disabled = !isPlayerTurn;
+        }
+
+        for (int i = 0; i < _squadButtons.Count && i < _battleManager.Squad.Count; i++)
+        {
+            _squadButtons[i].Disabled = !isPlayerTurn || _battleManager.Squad[i].IsDead;
+        }
+
+        if (_refuelButton != null && IsInstanceValid(_refuelButton))
+        {
+            _refuelButton.Disabled = !isPlayerTurn || _battleManager.CurrentAp < 1;
         }
 
         QueueRedraw();
@@ -353,21 +391,21 @@ public partial class BattleHud : Control
         Color phaseColor = _battleManager.Phase == BattlePhase.EnemyTurn ? red : ink;
         if (font != null)
         {
-            DrawString(font, new Vector2(x, y + 18.0f), _battleManager.Run.GetStageTitle(), HorizontalAlignment.Left, -1.0f, 17, blue);
-            DrawString(font, new Vector2(x, y + 40.0f), $"第 {_battleManager.TurnNumber} 回合 · {phaseText}", HorizontalAlignment.Left, -1.0f, 14, phaseColor);
+            DrawString(font, new Vector2(x, y + 18.0f), $"{_battleManager.Run.GetCurrentStageTitle()}   ·   {_battleManager.Run.Coins} G", HorizontalAlignment.Left, -1.0f, 16, blue);
+            DrawString(font, new Vector2(x, y + 38.0f), $"第 {_battleManager.TurnNumber} 回合 · {phaseText}", HorizontalAlignment.Left, -1.0f, 13, phaseColor);
         }
 
-        // Intuitive draft-paper grid movement meter (1 cell = 50px background square!)
+        // Intuitive draft-paper grid fuel meter (1 cell = 50px background square!)
         float cellPx = Mathf.Max(10.0f, _config.GridCellSizePx);
         float maxCells = Mathf.Max(1.0f, player.TurnMoveLimitPx / cellPx);
         float remainCells = Mathf.Clamp(player.RemainingTurnMovePx / cellPx, 0.0f, maxCells);
         int totalSegments = Mathf.Clamp(Mathf.RoundToInt(maxCells), 1, 10);
 
-        const float segW = 20.0f;
-        const float segH = 9.0f;
-        const float segGap = 4.0f;
+        const float segW = 18.0f;
+        const float segH = 8.0f;
+        const float segGap = 3.0f;
         float meterX = x + 150.0f;
-        float meterY = y + 30.0f;
+        float meterY = y + 29.0f;
 
         for (int i = 0; i < totalSegments; i++)
         {
@@ -377,15 +415,35 @@ public partial class BattleHud : Control
             {
                 DrawRect(new Rect2(segRect.Position, new Vector2(segW * fillFrac, segH)), new Color(blue.R, blue.G, blue.B, 0.78f), true);
             }
-            DrawRect(segRect, fillFrac > 0.01f ? ink : pencil, false, 1.3f);
+            DrawRect(segRect, fillFrac > 0.01f ? ink : pencil, false, 1.2f);
         }
 
         if (font != null)
         {
-            DrawString(font, new Vector2(meterX, meterY + 23.0f), $"移動力：{remainCells:0.0} / {maxCells:0.0} 格", HorizontalAlignment.Left, -1.0f, 12, pencil);
+            DrawString(font, new Vector2(meterX + totalSegments * (segW + segGap) + 6.0f, meterY + 8.0f), $"油量 {remainCells:0.0}格", HorizontalAlignment.Left, -1.0f, 11, pencil);
         }
 
-        // Active turn buff ribbon (Protractor / WindNeedle / DoubleNotes)
+        // Squad switch buttons ([Tab] SV-01 / SV-02) + Emergency Refuel ([G] +加油 1AP)
+        for (int i = 0; i < _squadButtons.Count && i < _battleManager.Squad.Count; i++)
+        {
+            PlayerTankController unit = _battleManager.Squad[i];
+            Button btn = _squadButtons[i];
+            bool active = i == _battleManager.ActiveSquadIndex && !unit.IsDead;
+            Color txtCol = unit.IsDead ? pencil : (active ? blue : ink);
+            Color bdrCol = unit.IsDead ? pencil : (active ? blue : pencil);
+            string tag = unit.VehicleKind == PlayerVehicleKind.HeavyTiger
+                ? (active ? "▶ SV-01" : "SV-01")
+                : (active ? "▶ SV-02" : "SV-02");
+            DrawSketchMiniButton(btn, unit.IsDead ? $"✕ {tag}" : $"{tag} ({unit.CurrentHp})", txtCol, bdrCol, font);
+        }
+
+        if (_refuelButton != null && IsInstanceValid(_refuelButton))
+        {
+            bool canRefuel = !_refuelButton.Disabled;
+            DrawSketchMiniButton(_refuelButton, "[G] +加油 1AP", canRefuel ? red : pencil, canRefuel ? red : pencil, font);
+        }
+
+        // Active turn buff ribbon
         if (font != null && _battleManager.Phase == BattlePhase.PlayerTurn)
         {
             var buffs = new List<string>();
@@ -402,10 +460,14 @@ public partial class BattleHud : Control
             {
                 buffs.Add("×2 雙倍連射");
             }
+            if (_battleManager.CardResolver.NextShotDamageBonusRatio > 0.01f)
+            {
+                buffs.Add($"↑ 小隊標定 (+{Mathf.RoundToInt(_battleManager.CardResolver.NextShotDamageBonusRatio * 100.0f)}%)");
+            }
 
             if (buffs.Count > 0)
             {
-                DrawString(font, new Vector2(x, y + 74.0f), string.Join("   ", buffs), HorizontalAlignment.Left, -1.0f, 13, red);
+                DrawString(font, new Vector2(x, y + 88.0f), string.Join("   ", buffs), HorizontalAlignment.Left, -1.0f, 13, red);
             }
         }
     }
@@ -437,7 +499,7 @@ public partial class BattleHud : Control
         IReadOnlyList<RelicData> relics = _battleManager.Relics.OwnedRelics;
         if (font != null && relics.Count > 0)
         {
-            float rx = 372.0f;
+            float rx = 446.0f;
             const float ry = 50.0f;
             foreach (RelicData relic in relics)
             {
@@ -560,10 +622,10 @@ public partial class BattleHud : Control
 
         DrawString(
             font,
-            new Vector2(xRight - 430.0f, y + 6.0f),
-            "[1]主砲 · [2-5]手牌 · [A/D]移動 · [W/S/鼠]瞄準 · [Space/左鍵]蓄力 · [右鍵/Esc]取消",
+            new Vector2(xRight - 460.0f, y + 6.0f),
+            "[Tab]切車 · [G]加油 · [1]主砲 · [2-5]手牌 · [A/D]移動 · [Space/左鍵]蓄力 · [右鍵/Esc]取消",
             HorizontalAlignment.Right,
-            430.0f,
+            460.0f,
             11,
             pencil);
     }

@@ -25,7 +25,8 @@ public partial class Projectile : Node2D
         Vector2 velocity,
         float launchElevationDeg,
         int damage,
-        float blastRadius);
+        float blastRadius,
+        int splitCount);
 
     [Signal]
     public delegate void ProjectileFinishedEventHandler();
@@ -38,7 +39,7 @@ public partial class Projectile : Node2D
     public float LaunchElevationDeg { get; private set; }
     public bool ProtractorEligible { get; private set; }
     public bool IsHighArcCard { get; private set; }
-    public bool SplitAtApex { get; private set; }
+    public int SplitCountAtApex { get; private set; }
     public bool VerticalDrill { get; private set; }
     public bool FiredByPlayer { get; private set; }
     public bool HasDetonated { get; private set; }
@@ -78,7 +79,7 @@ public partial class Projectile : Node2D
         bool isHighArcCard = false,
         bool firedByPlayer = true,
         Color? accentColor = null,
-        bool splitAtApex = false,
+        int splitCountAtApex = 0,
         bool verticalDrill = false,
         float? highArcThresholdOverrideDeg = null,
         float? critMultiplierOverride = null,
@@ -100,7 +101,7 @@ public partial class Projectile : Node2D
         LaunchElevationDeg = launchElevationDeg;
         ProtractorEligible = protractorEligible;
         IsHighArcCard = isHighArcCard;
-        SplitAtApex = splitAtApex;
+        SplitCountAtApex = splitCountAtApex;
         VerticalDrill = verticalDrill;
         FiredByPlayer = firedByPlayer;
         _highArcThresholdOverride = highArcThresholdOverrideDeg;
@@ -156,7 +157,7 @@ public partial class Projectile : Node2D
         if (!PassedApex && prevVelY < 0.0f && simVel.Y >= 0.0f)
         {
             PassedApex = true;
-            if (SplitAtApex && !_hasSplit)
+            if (SplitCountAtApex >= 3 && !_hasSplit)
             {
                 _hasSplit = true;
                 EmitSignal(
@@ -165,7 +166,8 @@ public partial class Projectile : Node2D
                     simVel,
                     LaunchElevationDeg,
                     _baseDamage,
-                    _blastRadius);
+                    _blastRadius,
+                    SplitCountAtApex);
             }
         }
 

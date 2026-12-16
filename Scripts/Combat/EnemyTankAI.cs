@@ -29,6 +29,9 @@ public partial class EnemyTankAI : TankBase
     [Signal]
     public delegate void EnemyActionAbortedEventHandler(EnemyTankAI shooter);
 
+    [Signal]
+    public delegate void BossPhaseTwoTriggeredEventHandler(EnemyTankAI boss);
+
     [Export] public EnemyArchetype Archetype { get; set; } = EnemyArchetype.HeavyTurret;
     [Export] public int AttackDamage { get; set; } = 15;
     [Export] public float AttackBlastRadius { get; set; } = 32.0f;
@@ -37,6 +40,8 @@ public partial class EnemyTankAI : TankBase
     [Export] public bool CanRepositionBeforeFire { get; set; } = false;
     [Export] public float MinRepositionDistancePx { get; set; } = 40.0f;
     [Export] public float MaxRepositionDistancePx { get; set; } = 80.0f;
+
+    public bool IsPhaseTwo { get; private set; }
 
     private enum ActionState
     {
@@ -71,8 +76,24 @@ public partial class EnemyTankAI : TankBase
 
     public override void ResetTankState()
     {
+        IsPhaseTwo = false;
         base.ResetTankState();
         CancelAction();
+    }
+
+    public override void TakeDamage(int amount, string reason = "HIT", string? customCallout = null)
+    {
+        base.TakeDamage(amount, reason, customCallout);
+
+        // Final Exam Boss transitions into Phase 2 (3-shell barrage!) upon dropping below 50% HP
+        if (Archetype == EnemyArchetype.ExamBoss && !IsPhaseTwo && !IsDead && CurrentHp <= MaxHp / 2)
+        {
+            IsPhaseTwo = true;
+            ShotsPerTurn = 3;
+            AttackDamage += 3;
+            EmitSignal(SignalName.BossPhaseTwoTriggered, this);
+            QueueRedraw();
+        }
     }
 
     public void CancelAction()
@@ -268,16 +289,16 @@ public partial class EnemyTankAI : TankBase
         int shots = Mathf.Max(1, ShotsPerTurn);
         for (int i = 0; i < shots; i++)
         {
-            float spreadAngle = shots > 1 ? firedAngle + (i == 0 ? -3.0f : 3.0f) : firedAngle;
-            float spreadSpeed = shots > 1
-                ? Mathf.Clamp(_plannedLaunchSpeed * (i == 0 ? 0.96f : 1.04f), Config.MinLaunchSpeed, Config.MaxLaunchSpeed)
-                : _plannedLaunchSpeed;
+            float spreadOffset = shots == 1 ? 0.0f : (i - (shots - 1) * 0.5f) * 3.5f;
+            float spreadAngle = firedAngle + spreadOffset;
+            float speedScale = shots == 1 ? 1.0f : 1.0f + (i - (shots - 1) * 0.5f) * 0.045f;
+            float spreadSpeed = Mathf.Clamp(_plannedLaunchSpeed * speedScale, Config.MinLaunchSpeed, Config.MaxLaunchSpeed);
             Vector2 launchVel = BallisticMath.ComputeLaunchVelocity(spreadAngle, FacingDirection, spreadSpeed);
 
             EmitSignal(
                 SignalName.EnemyShotFired,
                 this,
-                muzzlePos + new Vector2(0.0f, i * -6.0f),
+                muzzlePos + new Vector2(0.0f, i * -5.0f),
                 launchVel,
                 spreadAngle,
                 AttackDamage,
@@ -486,6 +507,17 @@ public partial class EnemyTankAI : TankBase
             DrawLine(new Vector2(34.0f, -30.0f), new Vector2(-34.0f, 16.0f), CorrectionRedColor, 4.0f, true);
         }
 
+        // Red Phase-2 rage aura around Boss fortress
+        if (IsPhaseTwo && !IsDead)
+        {
+            DrawArc(new Vector2(0.0f, -6.0f), 46.0f, Mathf.Pi * 0.95f, Mathf.Tau + 0.15f, 24, CorrectionRedColor, 2.4f, true);
+            Font? p2Font = FontPalette.MainFont;
+            if (p2Font != null)
+            {
+                DrawString(p2Font, new Vector2(-60.0f, -54.0f), "PHASE 2 · 三連加考!", HorizontalAlignment.Center, 120.0f, 12, CorrectionRedColor);
+            }
+        }
+
         DrawOverheadHpReadout(tint, stroke);
     }
 
@@ -528,6 +560,17 @@ public partial class EnemyTankAI : TankBase
         {
             DrawLine(new Vector2(-24.0f, -22.0f), new Vector2(24.0f, 14.0f), CorrectionRedColor, 3.4f, true);
             DrawLine(new Vector2(24.0f, -22.0f), new Vector2(-24.0f, 14.0f), CorrectionRedColor, 3.4f, true);
+        }
+
+        // Red Phase-2 rage aura around Boss fortress
+        if (IsPhaseTwo && !IsDead)
+        {
+            DrawArc(new Vector2(0.0f, -6.0f), 46.0f, Mathf.Pi * 0.95f, Mathf.Tau + 0.15f, 24, CorrectionRedColor, 2.4f, true);
+            Font? p2Font = FontPalette.MainFont;
+            if (p2Font != null)
+            {
+                DrawString(p2Font, new Vector2(-60.0f, -54.0f), "PHASE 2 · 三連加考!", HorizontalAlignment.Center, 120.0f, 12, CorrectionRedColor);
+            }
         }
 
         DrawOverheadHpReadout(tint, stroke);

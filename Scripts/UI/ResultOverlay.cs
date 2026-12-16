@@ -24,6 +24,7 @@ public partial class ResultOverlay : Control
     private int _playerMaxHp;
     private int _deckSize;
     private int _relicCount;
+    private SaveManager.PlayerProfileData? _careerProfile;
 
     public override void _Ready()
     {
@@ -90,7 +91,8 @@ public partial class ResultOverlay : Control
         int playerHp,
         int playerMaxHp,
         int deckSize,
-        int relicCount)
+        int relicCount,
+        SaveManager.PlayerProfileData? careerProfile = null)
     {
         _playerWon = playerWon;
         _stageReached = stageReached;
@@ -100,6 +102,7 @@ public partial class ResultOverlay : Control
         _playerMaxHp = playerMaxHp;
         _deckSize = deckSize;
         _relicCount = relicCount;
+        _careerProfile = careerProfile;
         LayoutRestartButton();
         Visible = true;
         QueueRedraw();
@@ -193,7 +196,13 @@ public partial class ResultOverlay : Control
             if (_deckSize > 0)
             {
                 string buildStats = $"構築成果：牌庫 {_deckSize} 張   ｜   製圖遺物 {_relicCount} 件";
-                DrawString(font, new Vector2(center.X - 300.0f, center.Y + 88.0f), buildStats, HorizontalAlignment.Center, 600.0f, 15, ink);
+                DrawString(font, new Vector2(center.X - 300.0f, center.Y + 86.0f), buildStats, HorizontalAlignment.Center, 600.0f, 15, ink);
+            }
+
+            if (_careerProfile != null)
+            {
+                string career = $"生涯戰績：通關 {_careerProfile.TotalVictories}/{_careerProfile.TotalRunsPlayed} 輪 · Q.E.D. {_careerProfile.TotalQedCrits} 次 · 最高單擊 {_careerProfile.HighestSingleHitDamage}";
+                DrawString(font, new Vector2(center.X - 300.0f, center.Y + 106.0f), career, HorizontalAlignment.Center, 600.0f, 12, Config.PencilGrayColor);
             }
         }
 

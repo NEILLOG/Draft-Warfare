@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="CardData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Cards/CardData.cs" id="1_card_data"]
+
+[resource]
+script = ExtResource("1_card_data")
+CardId = "gravity_anchor"
+DisplayName = "重力壓頂彈"
+ShortTag = "高重急墜"
+Description = "傷30｜洞50px｜1.45x重力"
+Kind = 0
+ApCost = 2
+BaseDamage = 30
+BlastRadius = 50.0
+WindScale = 0.8
+GravityScale = 1.45
+MaxUsesPerTurn = 0
+SpecialEffect = 0
+IsDefaultWeapon = false
+ShopPrice = 55
+AccentColor = Color(0.113725, 0.356863, 0.619608, 1)

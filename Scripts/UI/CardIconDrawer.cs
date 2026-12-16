@@ -102,6 +102,74 @@ public static class CardIconDrawer
                 c.DrawLine(center + new Vector2(-r * 0.18f, r * 0.65f), center + new Vector2(r * 0.75f, -r * 0.28f), accent, 2.5f, true);
                 break;
 
+            case "armor_piercer":
+                // Sharp steel fountain-pen nib dart
+                Vector2[] nib =
+                {
+                    center + new Vector2(r * 0.85f, -r * 0.65f),
+                    center + new Vector2(-r * 0.15f, -r * 0.35f),
+                    center + new Vector2(-r * 0.75f, r * 0.65f),
+                    center + new Vector2(r * 0.35f, r * 0.15f)
+                };
+                c.DrawColoredPolygon(nib, new Color(accent.R, accent.G, accent.B, 0.38f));
+                c.DrawPolyline(new[] { nib[0], nib[1], nib[2], nib[3], nib[0] }, ink, 1.8f, true);
+                break;
+
+            case "cluster_ink":
+                // 5-way ink cluster fan
+                c.DrawCircle(center + new Vector2(0.0f, -r * 0.62f), r * 0.20f, ink);
+                for (int k = -2; k <= 2; k++)
+                {
+                    c.DrawCircle(center + new Vector2(k * r * 0.36f, r * 0.52f - Mathf.Abs(k) * r * 0.08f), r * 0.16f, accent);
+                }
+                break;
+
+            case "paper_shield":
+                // Origami folded shield emblem
+                Vector2[] shield =
+                {
+                    center + new Vector2(0.0f, -r * 0.78f),
+                    center + new Vector2(r * 0.68f, -r * 0.35f),
+                    center + new Vector2(r * 0.50f, r * 0.42f),
+                    center + new Vector2(0.0f, r * 0.82f),
+                    center + new Vector2(-r * 0.50f, r * 0.42f),
+                    center + new Vector2(-r * 0.68f, -r * 0.35f)
+                };
+                c.DrawColoredPolygon(shield, new Color(accent.R, accent.G, accent.B, 0.25f));
+                c.DrawPolyline(new[] { shield[0], shield[1], shield[2], shield[3], shield[4], shield[5], shield[0] }, accent, 2.0f, true);
+                break;
+
+            case "overcharge_ink":
+                // Lightning ink drop
+                Vector2[] bolt =
+                {
+                    center + new Vector2(r * 0.18f, -r * 0.82f),
+                    center + new Vector2(-r * 0.42f, r * 0.05f),
+                    center + new Vector2(r * 0.05f, r * 0.05f),
+                    center + new Vector2(-r * 0.22f, r * 0.82f)
+                };
+                c.DrawPolyline(bolt, accent, 2.6f, true);
+                break;
+
+            case "squad_relay":
+                // Twin radio signal arcs + target dot
+                c.DrawCircle(center + new Vector2(-r * 0.45f, r * 0.35f), r * 0.22f, ink);
+                c.DrawArc(center + new Vector2(-r * 0.45f, r * 0.35f), r * 0.55f, -Mathf.Pi * 0.55f, 0.15f, 10, accent, 1.9f, true);
+                c.DrawArc(center + new Vector2(-r * 0.45f, r * 0.35f), r * 0.92f, -Mathf.Pi * 0.55f, 0.15f, 12, accent, 1.9f, true);
+                break;
+
+            case "gravity_anchor":
+                // Heavy iron plumb bob pulling straight down
+                c.DrawLine(center + new Vector2(0.0f, -r * 0.82f), center + new Vector2(0.0f, r * 0.18f), ink, 1.8f, true);
+                Vector2[] weight =
+                {
+                    center + new Vector2(-r * 0.45f, r * 0.15f),
+                    center + new Vector2(r * 0.45f, r * 0.15f),
+                    center + new Vector2(0.0f, r * 0.82f)
+                };
+                c.DrawColoredPolygon(weight, accent);
+                break;
+
             default:
                 c.DrawArc(center, r * 0.6f, 0.0f, Mathf.Tau, 12, accent, 2.0f, true);
                 break;

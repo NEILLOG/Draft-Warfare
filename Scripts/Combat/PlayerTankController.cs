@@ -3,6 +3,12 @@ using Godot;
 
 namespace DraftWarfare.Combat;
 
+public enum PlayerVehicleKind
+{
+    HeavyTiger = 0,  // SV-01 矮胖虎: 100 HP, 25% fall resist, sturdy all-rounder
+    ScoutMortar = 1  // SV-02 鉛筆偵察車: 75 HP, high speed, 25°~80° high-arc mortar (-5° high-arc threshold!)
+}
+
 public partial class PlayerTankController : TankBase
 {
     [Signal]
@@ -26,10 +32,14 @@ public partial class PlayerTankController : TankBase
     [Signal]
     public delegate void FireBlockedEventHandler(string reason);
 
+    [Export] public PlayerVehicleKind VehicleKind { get; set; } = PlayerVehicleKind.HeavyTiger;
     [Export] public bool ControlsEnabled { get; set; } = true;
+    [Export] public bool IsActiveSquadUnit { get; set; } = true;
     [Export] public bool MouseClickFireEnabled { get; set; } = true;
     [Export] public bool CanFireNow { get; set; } = true;
-    [Export] public float TurnMoveLimitPx { get; set; } = 240.0f;
+    [Export] public float TurnMoveLimitPx { get; set; } = 250.0f;
+    [Export] public float FuelRegenPerTurnPx { get; set; } = 150.0f;
+    [Export] public float HighArcBonusOffsetDeg { get; set; } = 0.0f;
 
     public float EffectiveHighArcThresholdDeg { get; set; } = 55.0f;
 
@@ -39,7 +49,7 @@ public partial class PlayerTankController : TankBase
     public float LastShotAngleDeg { get; private set; }
     public float LastShotPowerRatio { get; private set; }
     public int LastShotFacing { get; private set; } = 1;
-    public float RemainingTurnMovePx { get; private set; } = 240.0f;
+    public float RemainingTurnMovePx { get; private set; } = 250.0f;
 
     public float PreviewChargeRatio =>
         IsCharging ? ChargeRatio : (Config?.IdlePreviewChargeRatio ?? 0.5f);
@@ -58,10 +68,20 @@ public partial class PlayerTankController : TankBase
     public override void _Ready()
     {
         IsPlayerTeam = true;
-        UnitName = "SV-01";
+        if (VehicleKind == PlayerVehicleKind.HeavyTiger)
+        {
+            UnitName = "SV-01 矮胖虎";
+            FallDamageResistance = 0.25f;
+        }
+        else
+        {
+            UnitName = "SV-02 鉛筆偵察車";
+            HighArcBonusOffsetDeg = -5.0f;
+        }
+
         base._Ready();
 
-        if (Config != null)
+        if (Config != null && VehicleKind == PlayerVehicleKind.HeavyTiger)
         {
             MaxHp = Config.PlayerMaxHp;
             MoveSpeed = Config.PlayerMoveSpeed;
@@ -72,9 +92,37 @@ public partial class PlayerTankController : TankBase
         }
     }
 
+    public void SetActiveSquadFocus(bool active)
+    {
+        if (IsActiveSquadUnit == active)
+        {
+            return;
+        }
+
+        IsActiveSquadUnit = active;
+        if (!active)
+        {
+            CancelChargeInternal(emitSignal: false);
+        }
+        QueueRedraw();
+    }
+
     public void ResetTurnMoveBudget()
     {
+        // Fuel tank refills by FuelRegenPerTurnPx each turn (capped at TurnMoveLimitPx)
+        RemainingTurnMovePx = Mathf.Min(TurnMoveLimitPx, RemainingTurnMovePx + FuelRegenPerTurnPx);
+        QueueRedraw();
+    }
+
+    public void RefillFullFuel()
+    {
         RemainingTurnMovePx = TurnMoveLimitPx;
+        QueueRedraw();
+    }
+
+    public void AddEmergencyFuel(float bonusPx)
+    {
+        RemainingTurnMovePx = Mathf.Min(TurnMoveLimitPx, RemainingTurnMovePx + bonusPx);
         QueueRedraw();
     }
 
@@ -100,7 +148,7 @@ public partial class PlayerTankController : TankBase
 
     public override void _UnhandledInput(InputEvent @event)
     {
-        if (!ControlsEnabled || IsDead)
+        if (!IsActiveSquadUnit || !ControlsEnabled || IsDead)
         {
             return;
         }
@@ -190,7 +238,7 @@ public partial class PlayerTankController : TankBase
 
     protected override float GetDesiredHorizontalVelocity(float dt)
     {
-        if (!ControlsEnabled || IsDead || IsCharging)
+        if (!IsActiveSquadUnit || !ControlsEnabled || IsDead || IsCharging)
         {
             return 0.0f;
         }
@@ -221,7 +269,7 @@ public partial class PlayerTankController : TankBase
     {
         float dt = (float)delta;
 
-        if (ControlsEnabled && !IsDead && Config != null)
+        if (IsActiveSquadUnit && ControlsEnabled && !IsDead && Config != null)
         {
             if (!IsCharging)
             {
@@ -361,10 +409,39 @@ public partial class PlayerTankController : TankBase
     {
         base._Draw();
 
+        if (VehicleKind == PlayerVehicleKind.ScoutMortar && !IsDead)
+        {
+            // Sleek pen-nib radio mast distinguishing SV-02 Scout Mortar from SV-01 Heavy Tiger
+            Vector2 mastBase = new Vector2(-FacingDirection * 12.0f, -18.0f);
+            Vector2 mastTip = mastBase + new Vector2(-FacingDirection * 5.0f, -14.0f);
+            DrawLine(mastBase, mastTip, CharcoalInkColor, 1.8f, true);
+            DrawCircle(mastTip, 3.0f, PrimaryInkColor);
+        }
+
         if (IsDead || Config == null)
         {
             return;
         }
+
+        if (!IsActiveSquadUnit)
+        {
+            // Subtle dimmed indicator on standby squadmate
+            Font? standbyFont = FontPalette.MainFont;
+            if (standbyFont != null)
+            {
+                DrawString(standbyFont, new Vector2(-36.0f, -54.0f), "[待命]", HorizontalAlignment.Center, 72.0f, 11, PencilGrayColor);
+            }
+            return;
+        }
+
+        // Active vehicle pen-blue chevron above HP bar
+        Vector2[] activeTri =
+        {
+            new(0.0f, -52.0f),
+            new(-6.0f, -61.0f),
+            new(6.0f, -61.0f)
+        };
+        DrawColoredPolygon(activeTri, PrimaryInkColor);
 
         DrawDiegeticProtractor();
         DrawDiegeticChargeBar();

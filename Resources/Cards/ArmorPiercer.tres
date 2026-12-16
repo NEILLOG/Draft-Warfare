@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="CardData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Cards/CardData.cs" id="1_card_data"]
+
+[resource]
+script = ExtResource("1_card_data")
+CardId = "armor_piercer"
+DisplayName = "鋼筆穿甲彈"
+ShortTag = "抗風高傷"
+Description = "傷34｜洞20px｜低風阻"
+Kind = 0
+ApCost = 2
+BaseDamage = 34
+BlastRadius = 20.0
+WindScale = 0.45
+GravityScale = 1.0
+MaxUsesPerTurn = 0
+SpecialEffect = 0
+IsDefaultWeapon = false
+ShopPrice = 55
+AccentColor = Color(0.113725, 0.356863, 0.619608, 1)

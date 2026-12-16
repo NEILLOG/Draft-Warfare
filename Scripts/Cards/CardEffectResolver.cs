@@ -36,18 +36,21 @@ public sealed class CardEffectResolver
             CardData firedCard,
             bool ignoreWind,
             bool doubleFire,
-            bool protractorEligible)
+            bool protractorEligible,
+            float damageBonusRatio)
         {
             FiredCard = firedCard;
             IgnoreWind = ignoreWind;
             DoubleFire = doubleFire;
             ProtractorEligible = protractorEligible;
+            DamageBonusRatio = damageBonusRatio;
         }
 
         public CardData FiredCard { get; }
         public bool IgnoreWind { get; }
         public bool DoubleFire { get; }
         public bool ProtractorEligible { get; }
+        public float DamageBonusRatio { get; }
     }
 
     private readonly Dictionary<string, int> _usesThisTurn = new();
@@ -66,6 +69,7 @@ public sealed class CardEffectResolver
     public bool ProtractorActiveThisTurn { get; private set; }
     public bool IgnoreWindNextShot { get; private set; }
     public bool DoubleFireNextShot { get; private set; }
+    public float NextShotDamageBonusRatio { get; private set; }
 
     public void BindDeckManager(DeckManager deckManager)
     {
@@ -79,6 +83,7 @@ public sealed class CardEffectResolver
         ProtractorActiveThisTurn = false;
         IgnoreWindNextShot = false;
         DoubleFireNextShot = false;
+        NextShotDamageBonusRatio = 0.0f;
         LoadedHandIndex = -1;
     }
 
@@ -189,13 +194,30 @@ public sealed class CardEffectResolver
 
                 case CardSpecialEffect.RedrawHand:
                     LoadedHandIndex = -1;
-                    int redrawn = _deck.DiscardEntireHandAndRedraw(3);
-                    feedback = $"已使用《草稿重算》：重抽 {redrawn} 張新牌！";
+                    int redrawTarget = card.IsUpgraded ? 4 : 3;
+                    int redrawn = _deck.DiscardEntireHandAndRedraw(redrawTarget);
+                    feedback = $"已使用《{card.DisplayName}》：重抽 {redrawn} 張新牌！";
                     break;
 
                 case CardSpecialEffect.DoubleFire:
                     DoubleFireNextShot = true;
                     feedback = "已啟動《雙倍筆記》：下一發彈藥自動連射 2 發！";
+                    break;
+
+                case CardSpecialEffect.PaperShield:
+                    feedback = "已啟動《折紙護盾》：目前戰車獲得 +25 折紙護盾！";
+                    break;
+
+                case CardSpecialEffect.OverchargeAp:
+                    int bonusAp = card.IsUpgraded ? 3 : 2;
+                    currentAp += bonusAp;
+                    feedback = $"已啟動《{card.DisplayName}》：立刻獲得 +{bonusAp} AP（自損 8 HP）！";
+                    break;
+
+                case CardSpecialEffect.SquadRelay:
+                    int drawCnt = _deck.DrawCards(2);
+                    NextShotDamageBonusRatio += card.IsUpgraded ? 0.50f : 0.35f;
+                    feedback = $"已啟動《{card.DisplayName}》：抽 {drawCnt} 張牌，下發傷害 +{Mathf.RoundToInt(NextShotDamageBonusRatio * 100.0f)}%！";
                     break;
 
                 default:
@@ -250,9 +272,11 @@ public sealed class CardEffectResolver
         bool ignoreWind = IgnoreWindNextShot;
         bool doubleFire = DoubleFireNextShot;
         bool protractor = ProtractorActiveThisTurn;
+        float dmgBonus = NextShotDamageBonusRatio;
 
         IgnoreWindNextShot = false;
         DoubleFireNextShot = false;
+        NextShotDamageBonusRatio = 0.0f;
 
         // If fired from hand (not permanent Main Cannon), discard it to DiscardPile and return to Main Cannon
         if (LoadedHandIndex >= 0 && LoadedHandIndex < _deck.Hand.Count)
@@ -261,7 +285,7 @@ public sealed class CardEffectResolver
             LoadedHandIndex = -1;
         }
 
-        context = new ConsumedShotContext(card, ignoreWind, doubleFire, protractor);
+        context = new ConsumedShotContext(card, ignoreWind, doubleFire, protractor, dmgBonus);
         return true;
     }
 
