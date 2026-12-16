@@ -176,7 +176,7 @@ public partial class ResultOverlay : Control
             DrawLine(markCenter + new Vector2(32.0f, -32.0f), markCenter + new Vector2(-32.0f, 32.0f), red, 9.0f, true);
         }
 
-        Font? font = ThemeDB.FallbackFont;
+        Font? font = FontPalette.MainFont;
         if (font != null)
         {
             string headline = _playerWon ? "全關卡制霸" : "戰車損毀";

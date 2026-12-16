@@ -133,7 +133,7 @@ public partial class TrajectoryPreview : Node2D
             };
             DrawColoredPolygon(triangle, red);
 
-            Font? font = ThemeDB.FallbackFont;
+            Font? font = FontPalette.MainFont;
             if (font != null)
             {
                 string apexLabel = "▲ 最高點（紅線下墜 1.5x）";

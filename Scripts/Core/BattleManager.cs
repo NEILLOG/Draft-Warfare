@@ -130,6 +130,8 @@ public partial class BattleManager : Node2D
         _audioManager = GetNodeOrNull<AudioManager>("AudioManager");
 
         _terrain.Config = Config;
+        _terrain.IslandCollapsed += OnTerrainIslandCollapsed;
+        _terrain.FallingChunkShattered += OnFallingChunkShattered;
         _playerTank.Config = Config;
         _trajectoryPreview.Config = Config;
 
@@ -396,7 +398,7 @@ public partial class BattleManager : Node2D
 
         if (Phase == BattlePhase.ProjectileInFlight)
         {
-            if (_activeProjectiles > 0 || _hasPendingFollowUpShot || _pendingDrillBlasts.Count > 0)
+            if (_activeProjectiles > 0 || _hasPendingFollowUpShot || _pendingDrillBlasts.Count > 0 || _terrain.HasActiveFallingChunks)
             {
                 return;
             }
@@ -812,6 +814,7 @@ public partial class BattleManager : Node2D
         Projectile projectile = ProjectileScene.Instantiate<Projectile>();
         _projectilesContainer.AddChild(projectile);
         _activeProjectiles++;
+        _cameraRig?.TrackProjectile(projectile);
 
         if (splitAtApex)
         {
@@ -865,6 +868,7 @@ public partial class BattleManager : Node2D
 
             float shakeStrength = isWhiteout ? 20.0f : (verticalDrill ? 13.0f : (directHit ? 14.0f : 9.5f));
             float shakeDuration = isWhiteout ? 0.42f : 0.24f;
+            _cameraRig?.NotifyImpactAt(impactPos, isWhiteout ? 0.85f : 0.65f);
             _cameraRig?.AddShake(shakeStrength, shakeDuration);
 
             if (isWhiteout || directHit)
@@ -1144,6 +1148,28 @@ public partial class BattleManager : Node2D
             Run.Relics.OwnedRelics.Count);
 
         PublishNotice(playerWon ? "全關卡制霸！100分通關！" : $"戰車損毀！止步第 {Run.CurrentStageIndex + 1}/{RunManager.TotalStages} 關");
+    }
+
+    private void OnTerrainIslandCollapsed(Vector2 worldCenter, float approxRadius, int cellCount)
+    {
+        SpawnExplosionParticles(worldCenter, Mathf.Clamp(approxRadius * 0.7f, 22.0f, 65.0f), Config?.PencilGrayColor ?? Colors.Gray, isWhiteout: false);
+        _cameraRig?.NotifyImpactAt(worldCenter, 0.75f);
+        _cameraRig?.AddShake(Mathf.Clamp(approxRadius * 0.22f, 6.0f, 16.0f), 0.28f);
+        _audioManager?.PlayExplosion(Mathf.Clamp(approxRadius, 30.0f, 75.0f), cellCount >= 55);
+        if (cellCount >= 35)
+        {
+            SpawnFloatingText(worldCenter + new Vector2(0.0f, -24.0f), "↓ 孤島崩塌!", FloatingTextStyle.FallDamage);
+            PublishNotice("地形支撐斷裂，整塊浮空孤島坍塌！");
+        }
+        _postImpactSettleTimer = 0.42f;
+    }
+
+    private void OnFallingChunkShattered(Vector2 impactPos, float approxRadius)
+    {
+        SpawnExplosionParticles(impactPos, Mathf.Clamp(approxRadius * 0.75f, 20.0f, 70.0f), Config?.PencilGrayColor ?? Colors.Gray, isWhiteout: false);
+        _cameraRig?.AddShake(Mathf.Clamp(approxRadius * 0.18f, 5.0f, 14.0f), 0.22f);
+        _audioManager?.PlayExplosion(Mathf.Clamp(approxRadius, 28.0f, 65.0f), false);
+        _postImpactSettleTimer = 0.38f;
     }
 
     private void ExecuteDelayedDrillBlast(PendingDrillBlast blast)

@@ -1,13 +1,16 @@
 shader_type canvas_item;
 
-// L2 Destructible Watercolor Terrain Shader
-// Samples 8 directions around mask alpha to draw 3.5px charcoal ink outline (#1A1715)
-// plus inner watercolor wet-edge pigment pooling and procedural ochre/olive washes.
+// L2 Destructible Watercolor Terrain + Washi Tape Shader (A2-02)
+// Samples 8 directions around mask alpha to draw 3.5px charcoal ink outline (#1A1715),
+// inner watercolor pigment pooling, procedural ochre/olive washes,
+// and diagonal cream-blue Washi Tape stripes where mask B channel < 0.75.
 
 uniform vec4 ink_color : source_color = vec4(0.1020, 0.0902, 0.0824, 1.0);        // #1A1715
 uniform vec4 ochre_color : source_color = vec4(0.776, 0.631, 0.396, 1.0);         // Warm ochre
 uniform vec4 olive_color : source_color = vec4(0.494, 0.565, 0.349, 1.0);         // Olive watercolor
 uniform vec4 deep_earth_color : source_color = vec4(0.569, 0.435, 0.294, 1.0);    // Deeper sienna wash
+uniform vec4 washi_base_color : source_color = vec4(0.955, 0.925, 0.840, 1.0);    // Warm masking tape
+uniform vec4 washi_stripe_color : source_color = vec4(0.114, 0.357, 0.620, 1.0);  // Pen blue stripe (#1D5B9E)
 uniform float outline_width = 3.5;
 uniform float wet_edge_width = 11.0;
 uniform float topsoil_depth = 22.0;
@@ -55,8 +58,8 @@ float min_alpha_ring(sampler2D tex, vec2 uv, vec2 pixel_size, float radius) {
 }
 
 void fragment() {
-    float center_a = texture(TEXTURE, UV).a;
-    if (center_a < 0.5) {
+    vec4 mask_sample = texture(TEXTURE, UV);
+    if (mask_sample.a < 0.5) {
         discard;
     }
 
@@ -71,33 +74,40 @@ void fragment() {
     float ring_mid = min_alpha_ring(TEXTURE, UV, TEXTURE_PIXEL_SIZE, eff_outline * 0.55);
     float outline_mask = 1.0 - min(ring_outer, ring_mid);
 
-    // Inner watercolor wet-edge pigment ring
-    float wet_far = min_alpha_ring(TEXTURE, UV, TEXTURE_PIXEL_SIZE, wet_edge_width);
-    float wet_near = min_alpha_ring(TEXTURE, UV, TEXTURE_PIXEL_SIZE, wet_edge_width * 0.55);
-    float wet_mask = clamp((1.0 - wet_far) * 0.55 + (1.0 - wet_near) * 0.45, 0.0, 1.0);
-
-    // Procedural watercolor washes (ochre / olive / deep earth)
-    float wash_a = fbm(px_pos * 0.0055);
-    float wash_b = fbm(px_pos * 0.013 + vec2(17.3, 9.1));
     float grain = value_noise(px_pos * 0.22);
+    vec3 final_col;
 
-    // Slight olive tint near upper exposed terrain surface
-    float above_a = texture(TEXTURE, UV + vec2(0.0, -topsoil_depth) * TEXTURE_PIXEL_SIZE).a;
-    float topsoil_factor = clamp((1.0 - above_a) * (0.65 + 0.35 * wash_b), 0.0, 1.0);
+    if (mask_sample.b < 0.75) {
+        // Washi Tape patched terrain: translucent cream-paper base with pen-blue diagonal stripes
+        float stripe_wave = sin((px_pos.x + px_pos.y) * 0.32);
+        float stripe_mask = smoothstep(0.35, 0.58, stripe_wave);
+        vec3 tape_col = mix(washi_base_color.rgb, washi_stripe_color.rgb, stripe_mask * 0.30);
+        tape_col += (grain - 0.5) * 0.045;
+        final_col = mix(tape_col, ink_color.rgb, smoothstep(0.2, 0.75, outline_mask));
+        COLOR = vec4(final_col, 0.94);
+    } else {
+        // Inner watercolor wet-edge pigment ring
+        float wet_far = min_alpha_ring(TEXTURE, UV, TEXTURE_PIXEL_SIZE, wet_edge_width);
+        float wet_near = min_alpha_ring(TEXTURE, UV, TEXTURE_PIXEL_SIZE, wet_edge_width * 0.55);
+        float wet_mask = clamp((1.0 - wet_far) * 0.55 + (1.0 - wet_near) * 0.45, 0.0, 1.0);
 
-    vec3 base_col = mix(ochre_color.rgb, deep_earth_color.rgb, smoothstep(0.32, 0.72, wash_a));
-    base_col = mix(base_col, olive_color.rgb, clamp(wash_b * 0.55 + topsoil_factor * 0.65, 0.0, 0.85));
+        // Procedural watercolor washes (ochre / olive / deep earth)
+        float wash_a = fbm(px_pos * 0.0055);
+        float wash_b = fbm(px_pos * 0.013 + vec2(17.3, 9.1));
 
-    // Watercolor pigment granulation & paper tooth
-    base_col += (grain - 0.5) * 0.065;
-    base_col *= (0.94 + 0.12 * wash_b);
+        // Slight olive tint near upper exposed terrain surface
+        float above_a = texture(TEXTURE, UV + vec2(0.0, -topsoil_depth) * TEXTURE_PIXEL_SIZE).a;
+        float topsoil_factor = clamp((1.0 - above_a) * (0.65 + 0.35 * wash_b), 0.0, 1.0);
 
-    // Darken slightly along inner wet watercolor edge (pigment pooling)
-    vec3 wet_edge_col = base_col * vec3(0.74, 0.71, 0.66);
-    vec3 final_col = mix(base_col, wet_edge_col, wet_mask * 0.72);
+        vec3 base_col = mix(ochre_color.rgb, deep_earth_color.rgb, smoothstep(0.32, 0.72, wash_a));
+        base_col = mix(base_col, olive_color.rgb, clamp(wash_b * 0.55 + topsoil_factor * 0.65, 0.0, 0.85));
 
-    // Composite 3.5px charcoal ink outline (#1A1715)
-    final_col = mix(final_col, ink_color.rgb, smoothstep(0.2, 0.75, outline_mask));
+        base_col += (grain - 0.5) * 0.065;
+        base_col *= (0.94 + 0.12 * wash_b);
 
-    COLOR = vec4(final_col, 1.0);
+        vec3 wet_edge_col = base_col * vec3(0.74, 0.71, 0.66);
+        final_col = mix(base_col, wet_edge_col, wet_mask * 0.72);
+        final_col = mix(final_col, ink_color.rgb, smoothstep(0.2, 0.75, outline_mask));
+        COLOR = vec4(final_col, 1.0);
+    }
 }

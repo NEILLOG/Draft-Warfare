@@ -51,10 +51,11 @@ public partial class TankBase : CharacterBody2D
     private string _lastDamageTag = string.Empty;
     private float _damageTagTimer;
 
-    // Muzzle flash + barrel recoil kickback state
+    // Muzzle flash + barrel recoil kickback + animated tread wheel spin
     private float _muzzleFlashTimer;
     private float _muzzleFlashDuration = 0.18f;
     private float _muzzleFlashIntensity = 1.0f;
+    private float _wheelSpinAngle;
     protected float BarrelRecoilOffsetPx =>
         _muzzleFlashTimer > 0.0f ? (_muzzleFlashTimer / _muzzleFlashDuration) * 6.0f * _muzzleFlashIntensity : 0.0f;
 
@@ -245,6 +246,12 @@ public partial class TankBase : CharacterBody2D
         Velocity = vel;
         MoveAndSlide();
 
+        if (Mathf.Abs(Velocity.X) > 4.0f && IsOnFloor())
+        {
+            _wheelSpinAngle += Velocity.X * dt * 0.18f;
+            QueueRedraw();
+        }
+
         // Crater-rim step-up assist: climbs small craters & jagged lips (<= MaxStepUpPx)
         // while still letting deep sheer pits (>= 90px Whiteout Bomb craters) trap tanks.
         if (groundedBefore && Mathf.Abs(vel.X) > 5.0f && MaxStepUpPx > 0.0f)
@@ -426,16 +433,25 @@ public partial class TankBase : CharacterBody2D
         DrawLine(new Vector2(fx - FacingDirection * 4.0f, -4.0f), new Vector2(fx, -1.5f), tint, 2.2f, true);
         DrawLine(new Vector2(fx - FacingDirection * 4.0f, 1.0f), new Vector2(fx, -1.5f), tint, 2.2f, true);
 
-        // 4. Rounded Treads & Road Wheels (matching horizontal capsule footprint)
+        // Sketchbook diagonal shading lines on hull
+        Color hatchCol = new Color(stroke.R, stroke.G, stroke.B, 0.24f);
+        DrawLine(new Vector2(-14.0f, -6.0f), new Vector2(-18.0f, 3.0f), hatchCol, 1.2f, true);
+        DrawLine(new Vector2(-8.0f, -6.0f), new Vector2(-12.0f, 3.0f), hatchCol, 1.2f, true);
+        DrawLine(new Vector2(-2.0f, -6.0f), new Vector2(-6.0f, 3.0f), hatchCol, 1.2f, true);
+
+        // 4. Rounded Treads & Spinning Road Wheels (matching horizontal capsule footprint)
         var treadRect = new Rect2(-22.0f, 3.0f, 44.0f, 11.0f);
         DrawRect(treadRect, new Color(stroke.R, stroke.G, stroke.B, 0.12f), true);
         DrawRect(treadRect, stroke, false, 2.5f);
 
         float[] wheelXs = { -15.0f, -5.0f, 5.0f, 15.0f };
+        Vector2 spoke = new Vector2(Mathf.Cos(_wheelSpinAngle), Mathf.Sin(_wheelSpinAngle)) * 2.8f;
         foreach (float wx in wheelXs)
         {
-            DrawCircle(new Vector2(wx, 8.5f), 3.6f, fillWash);
-            DrawArc(new Vector2(wx, 8.5f), 3.6f, 0.0f, Mathf.Tau, 12, stroke, 1.8f, true);
+            Vector2 wc = new Vector2(wx, 8.5f);
+            DrawCircle(wc, 3.6f, fillWash);
+            DrawArc(wc, 3.6f, 0.0f, Mathf.Tau, 12, stroke, 1.8f, true);
+            DrawLine(wc - spoke, wc + spoke, stroke, 1.3f, true);
         }
 
         // 5. Destroyed cross-out scribble (teacher red-pen X)
@@ -528,7 +544,7 @@ public partial class TankBase : CharacterBody2D
         DrawRect(new Rect2(barOrigin, new Vector2(barWidth * hpRatio, barHeight)), teamColor, true);
         DrawRect(new Rect2(barOrigin, new Vector2(barWidth, barHeight)), inkColor, false, 1.4f);
 
-        Font? font = ThemeDB.FallbackFont;
+        Font? font = FontPalette.MainFont;
         if (font != null)
         {
             string hpLabel = $"{CurrentHp}/{MaxHp}";

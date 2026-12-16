@@ -5,19 +5,35 @@ using Godot;
 
 namespace DraftWarfare.Terrain;
 
+/// <summary>
+/// Destructible watercolor terrain featuring:
+/// - 4-chunk horizontal collision polygon partitioning for rock-solid 60 FPS rebuilds (A2-03)
+/// - Fast BFS Flood Fill floating-island detection & physical collapse via FallingTerrainChunk (A2-03)
+/// - Multi-stage terrain templates via TerrainGenerator & grid-aligned Washi Tape patching (A2-02)
+/// </summary>
 public partial class DestructibleTerrain : Node2D
 {
     [Signal]
     public delegate void TerrainCarvedEventHandler(Vector2 worldCenter, float radius);
 
+    [Signal]
+    public delegate void IslandCollapsedEventHandler(Vector2 worldCenter, float approxRadius, int cellCount);
+
+    [Signal]
+    public delegate void FallingChunkShatteredEventHandler(Vector2 impactPos, float approxRadius);
+
     [Export] public GameConfig? Config { get; set; }
     [Export] public int CollisionDownscale { get; set; } = 4;
+    [Export] public int CollisionChunkCount { get; set; } = 4;
     [Export] public float PolygonEpsilon { get; set; } = 1.25f;
     [Export] public float MinPolygonAreaPx { get; set; } = 48.0f;
+    [Export] public int MinFallingIslandCells { get; set; } = 14;
 
     private Sprite2D _terrainSprite = null!;
     private StaticBody2D _collisionBody = null!;
-    private readonly List<CollisionPolygon2D> _collisionPolygons = new();
+    private Node2D _fallingChunksContainer = null!;
+    private List<CollisionPolygon2D>[] _chunkPolygons = Array.Empty<List<CollisionPolygon2D>>();
+    private bool[] _dirtyChunks = Array.Empty<bool>();
 
     private int _width = 1920;
     private int _height = 1080;
@@ -28,13 +44,21 @@ public partial class DestructibleTerrain : Node2D
     private Image _maskImage = null!;
     private ImageTexture? _maskTexture;
     private Bitmap _collisionBitMap = null!;
+    private Bitmap[] _chunkBitMaps = Array.Empty<Bitmap>();
+    private int _chunkBitmapWidth;
+
+    // Preallocated BFS buffers for zero-GC Flood Fill floating-island detection
+    private bool[] _bfsAnchored = Array.Empty<bool>();
+    private int[] _bfsComponentId = Array.Empty<int>();
+    private int[] _bfsQueue = Array.Empty<int>();
 
     private bool _textureDirty;
-    private bool _collisionDirty;
-    private int _currentStageVariant;
+    private bool _collisionRebuildScheduled;
+    private bool _islandCheckScheduled;
 
     public int TerrainWidth => _width;
     public int TerrainHeight => _height;
+    public bool HasActiveFallingChunks => _fallingChunksContainer != null && _fallingChunksContainer.GetChildCount() > 0;
 
     public override void _Ready()
     {
@@ -42,8 +66,23 @@ public partial class DestructibleTerrain : Node2D
         _width = Mathf.Max(64, Config.TerrainWidth);
         _height = Mathf.Max(64, Config.TerrainHeight);
         CollisionDownscale = Mathf.Clamp(CollisionDownscale, 1, 8);
+        CollisionChunkCount = Mathf.Clamp(CollisionChunkCount, 1, 8);
         _bitmapWidth = Mathf.CeilToInt((float)_width / CollisionDownscale);
         _bitmapHeight = Mathf.CeilToInt((float)_height / CollisionDownscale);
+
+        int cellCount = _bitmapWidth * _bitmapHeight;
+        _bfsAnchored = new bool[cellCount];
+        _bfsComponentId = new int[cellCount];
+        _bfsQueue = new int[cellCount];
+
+        _chunkPolygons = new List<CollisionPolygon2D>[CollisionChunkCount];
+        _chunkBitMaps = new Bitmap[CollisionChunkCount];
+        _dirtyChunks = new bool[CollisionChunkCount];
+        _chunkBitmapWidth = Mathf.CeilToInt((float)_bitmapWidth / CollisionChunkCount);
+        for (int c = 0; c < CollisionChunkCount; c++)
+        {
+            _chunkPolygons[c] = new List<CollisionPolygon2D>();
+        }
 
         EnsureChildNodes();
         ResetTerrain(0);
@@ -51,12 +90,23 @@ public partial class DestructibleTerrain : Node2D
 
     public void ResetTerrain(int stageVariant = 0)
     {
-        _currentStageVariant = stageVariant;
+        ClearFallingChunks();
+
         _rgbaBuffer = new byte[_width * _height * 4];
         _collisionBitMap = new Bitmap();
         _collisionBitMap.Create(new Vector2I(_bitmapWidth, _bitmapHeight));
 
-        GenerateStageTerrainMask(stageVariant);
+        for (int c = 0; c < CollisionChunkCount; c++)
+        {
+            int startX = c * _chunkBitmapWidth;
+            int sliceW = Mathf.Max(1, Mathf.Min(_bitmapWidth, startX + _chunkBitmapWidth) - startX);
+            _chunkBitMaps[c] = new Bitmap();
+            _chunkBitMaps[c].Create(new Vector2I(sliceW, _bitmapHeight));
+        }
+
+        TerrainTemplateKind template = (TerrainTemplateKind)Mathf.Clamp(stageVariant, 0, 2);
+        TerrainGenerator.GenerateStageMask(_rgbaBuffer, _width, _height, template);
+        SyncFullCollisionBitMapFromBuffer();
 
         _maskImage = Image.CreateFromData(_width, _height, false, Image.Format.Rgba8, _rgbaBuffer);
         if (_maskTexture == null)
@@ -70,171 +120,27 @@ public partial class DestructibleTerrain : Node2D
 
         _terrainSprite.Texture = _maskTexture;
         _textureDirty = false;
-        _collisionDirty = false;
+        _collisionRebuildScheduled = false;
+        _islandCheckScheduled = false;
 
-        RebuildCollisionImmediate();
+        for (int c = 0; c < CollisionChunkCount; c++)
+        {
+            _dirtyChunks[c] = true;
+        }
+        RebuildDirtyChunksImmediate();
     }
 
-    /// <summary>
-    /// Adds a flat-topped rounded-underside washi-tape support platform strictly BELOW topSurfaceWorldY,
-    /// aligned to the collision downscale grid so a tank standing above never clips or jitters.
-    /// </summary>
-    public void AddFlatSupportPlatform(Vector2 centerTopWorldPos, float halfWidth, float thickness)
+    public void ClearFallingChunks()
     {
-        if (halfWidth <= 4.0f || thickness <= 4.0f)
+        if (_fallingChunksContainer == null)
         {
             return;
         }
 
-        Vector2 localTop = ToLocal(centerTopWorldPos);
-        // Align top edge strictly to CollisionDownscale grid so downscaled physics polygon never pokes upward
-        int alignedTopY = Mathf.CeilToInt(localTop.Y / CollisionDownscale) * CollisionDownscale;
-        int bottomLimitY = Mathf.Clamp(alignedTopY + Mathf.CeilToInt(thickness), alignedTopY + CollisionDownscale, _height - 25);
-
-        int minX = Mathf.Clamp(Mathf.RoundToInt(localTop.X - halfWidth), 24, _width - 25);
-        int maxX = Mathf.Clamp(Mathf.RoundToInt(localTop.X + halfWidth), 24, _width - 25);
-        int minY = Mathf.Clamp(alignedTopY, 140, _height - 25);
-
-        if (minX > maxX || minY >= bottomLimitY)
+        foreach (Node child in _fallingChunksContainer.GetChildren())
         {
-            return;
+            child.QueueFree();
         }
-
-        bool anyChanged = false;
-        for (int x = minX; x <= maxX; x++)
-        {
-            float normX = (x - localTop.X) / Mathf.Max(1.0f, halfWidth);
-            // Smooth rounded tape underside: full thickness in center, tapering gracefully near edges
-            float edgeProfile = Mathf.Sqrt(Mathf.Clamp(1.0f - normX * normX * 0.78f, 0.12f, 1.0f));
-            int colBottomY = Mathf.Clamp(alignedTopY + Mathf.RoundToInt(thickness * edgeProfile), minY + CollisionDownscale, bottomLimitY);
-
-            for (int y = minY; y <= colBottomY; y++)
-            {
-                int idx = (y * _width + x) * 4;
-                if (_rgbaBuffer[idx + 3] != 255)
-                {
-                    _rgbaBuffer[idx] = 255;
-                    _rgbaBuffer[idx + 1] = 255;
-                    _rgbaBuffer[idx + 2] = 255;
-                    _rgbaBuffer[idx + 3] = 255;
-                    anyChanged = true;
-                }
-            }
-        }
-
-        if (!anyChanged)
-        {
-            return;
-        }
-
-        int bMinX = Mathf.Clamp(minX / CollisionDownscale, 0, _bitmapWidth - 1);
-        int bMaxX = Mathf.Clamp(maxX / CollisionDownscale, 0, _bitmapWidth - 1);
-        int bMinY = Mathf.Clamp(minY / CollisionDownscale, 0, _bitmapHeight - 1);
-        int bMaxY = Mathf.Clamp(bottomLimitY / CollisionDownscale, 0, _bitmapHeight - 1);
-
-        for (int bx = bMinX; bx <= bMaxX; bx++)
-        {
-            float sampleX = (bx + 0.5f) * CollisionDownscale;
-            float normX = (sampleX - localTop.X) / Mathf.Max(1.0f, halfWidth);
-            if (Mathf.Abs(normX) > 1.0f)
-            {
-                continue;
-            }
-
-            float edgeProfile = Mathf.Sqrt(Mathf.Clamp(1.0f - normX * normX * 0.78f, 0.12f, 1.0f));
-            float colBottomWorldY = alignedTopY + thickness * edgeProfile;
-
-            for (int by = bMinY; by <= bMaxY; by++)
-            {
-                float cellTopY = by * CollisionDownscale;
-                float cellCenterY = (by + 0.5f) * CollisionDownscale;
-                if (cellTopY >= alignedTopY && cellCenterY <= colBottomWorldY)
-                {
-                    _collisionBitMap.SetBit(bx, by, true);
-                }
-            }
-        }
-
-        ScheduleMaskAndCollisionRefresh();
-    }
-
-    /// <summary>
-    /// Adds solid watercolor/washi-tape terrain back into the mask (used by WashiTapeRepair card).
-    /// </summary>
-    public void AddTerrainCircle(Vector2 worldPosition, float radius)
-    {
-        if (radius <= 0.5f)
-        {
-            return;
-        }
-
-        Vector2 localPos = ToLocal(worldPosition);
-        int cx = Mathf.RoundToInt(localPos.X);
-        int cy = Mathf.RoundToInt(localPos.Y);
-        int rInt = Mathf.CeilToInt(radius);
-        float rSq = radius * radius;
-
-        int minX = Mathf.Clamp(cx - rInt, 24, _width - 25);
-        int maxX = Mathf.Clamp(cx + rInt, 24, _width - 25);
-        int minY = Mathf.Clamp(cy - rInt, 140, _height - 25);
-        int maxY = Mathf.Clamp(cy + rInt, 140, _height - 25);
-
-        if (minX > maxX || minY > maxY)
-        {
-            return;
-        }
-
-        bool anyChanged = false;
-        for (int y = minY; y <= maxY; y++)
-        {
-            float dy = y - localPos.Y;
-            float dySq = dy * dy;
-            int rowOffset = y * _width * 4;
-            for (int x = minX; x <= maxX; x++)
-            {
-                float dx = x - localPos.X;
-                if (dx * dx + dySq <= rSq)
-                {
-                    int idx = rowOffset + x * 4;
-                    if (_rgbaBuffer[idx + 3] != 255)
-                    {
-                        _rgbaBuffer[idx] = 255;
-                        _rgbaBuffer[idx + 1] = 255;
-                        _rgbaBuffer[idx + 2] = 255;
-                        _rgbaBuffer[idx + 3] = 255;
-                        anyChanged = true;
-                    }
-                }
-            }
-        }
-
-        if (!anyChanged)
-        {
-            return;
-        }
-
-        int bMinX = Mathf.Clamp(minX / CollisionDownscale, 0, _bitmapWidth - 1);
-        int bMaxX = Mathf.Clamp(maxX / CollisionDownscale, 0, _bitmapWidth - 1);
-        int bMinY = Mathf.Clamp(minY / CollisionDownscale, 0, _bitmapHeight - 1);
-        int bMaxY = Mathf.Clamp(maxY / CollisionDownscale, 0, _bitmapHeight - 1);
-
-        for (int by = bMinY; by <= bMaxY; by++)
-        {
-            float sampleY = (by + 0.5f) * CollisionDownscale;
-            float dy = sampleY - localPos.Y;
-            float dySq = dy * dy;
-            for (int bx = bMinX; bx <= bMaxX; bx++)
-            {
-                float sampleX = (bx + 0.5f) * CollisionDownscale;
-                float dx = sampleX - localPos.X;
-                if (dx * dx + dySq <= rSq)
-                {
-                    _collisionBitMap.SetBit(bx, by, true);
-                }
-            }
-        }
-
-        ScheduleMaskAndCollisionRefresh();
     }
 
     public void CarveCircle(Vector2 worldPosition, float radius)
@@ -286,7 +192,6 @@ public partial class DestructibleTerrain : Node2D
             return;
         }
 
-        // Update downscaled collision bitmap within bounding box
         int bMinX = Mathf.Clamp(minX / CollisionDownscale, 0, _bitmapWidth - 1);
         int bMaxX = Mathf.Clamp(maxX / CollisionDownscale, 0, _bitmapWidth - 1);
         int bMinY = Mathf.Clamp(minY / CollisionDownscale, 0, _bitmapHeight - 1);
@@ -303,13 +208,96 @@ public partial class DestructibleTerrain : Node2D
                 float dx = sampleX - localPos.X;
                 if (dx * dx + dySq <= rSq)
                 {
-                    _collisionBitMap.SetBit(bx, by, false);
+                    SetCollisionBit(bx, by, false);
                 }
             }
         }
 
-        ScheduleMaskAndCollisionRefresh();
+        MarkChunksDirtyForBitmapRange(bMinX, bMaxX);
+        ScheduleMaskAndCollisionRefresh(checkFloatingIslands: true);
         EmitSignal(SignalName.TerrainCarved, worldPosition, radius);
+    }
+
+    /// <summary>
+    /// Adds a flat-topped rounded-underside Washi Tape support platform strictly BELOW centerTopWorldPos,
+    /// aligned to CollisionDownscale so standing tanks never clip or jitter.
+    /// </summary>
+    public void AddFlatSupportPlatform(Vector2 centerTopWorldPos, float halfWidth, float thickness)
+    {
+        if (halfWidth <= 4.0f || thickness <= 4.0f)
+        {
+            return;
+        }
+
+        Vector2 localTop = ToLocal(centerTopWorldPos);
+        int alignedTopY = Mathf.CeilToInt(localTop.Y / CollisionDownscale) * CollisionDownscale;
+        int bottomLimitY = Mathf.Clamp(alignedTopY + Mathf.CeilToInt(thickness), alignedTopY + CollisionDownscale, _height - 25);
+
+        int minX = Mathf.Clamp(Mathf.RoundToInt(localTop.X - halfWidth), 24, _width - 25);
+        int maxX = Mathf.Clamp(Mathf.RoundToInt(localTop.X + halfWidth), 24, _width - 25);
+        int minY = Mathf.Clamp(alignedTopY, 140, _height - 25);
+
+        if (minX > maxX || minY >= bottomLimitY)
+        {
+            return;
+        }
+
+        bool anyChanged = false;
+        for (int x = minX; x <= maxX; x++)
+        {
+            float normX = (x - localTop.X) / Mathf.Max(1.0f, halfWidth);
+            float edgeProfile = Mathf.Sqrt(Mathf.Clamp(1.0f - normX * normX * 0.78f, 0.12f, 1.0f));
+            int colBottomY = Mathf.Clamp(alignedTopY + Mathf.RoundToInt(thickness * edgeProfile), minY + CollisionDownscale, bottomLimitY);
+
+            for (int y = minY; y <= colBottomY; y++)
+            {
+                int idx = (y * _width + x) * 4;
+                if (_rgbaBuffer[idx + 3] != 255)
+                {
+                    _rgbaBuffer[idx] = 255;
+                    _rgbaBuffer[idx + 1] = 255;
+                    _rgbaBuffer[idx + 2] = TerrainGenerator.MaterialWashiTape;
+                    _rgbaBuffer[idx + 3] = 255;
+                    anyChanged = true;
+                }
+            }
+        }
+
+        if (!anyChanged)
+        {
+            return;
+        }
+
+        int bMinX = Mathf.Clamp(minX / CollisionDownscale, 0, _bitmapWidth - 1);
+        int bMaxX = Mathf.Clamp(maxX / CollisionDownscale, 0, _bitmapWidth - 1);
+        int bMinY = Mathf.Clamp(minY / CollisionDownscale, 0, _bitmapHeight - 1);
+        int bMaxY = Mathf.Clamp(bottomLimitY / CollisionDownscale, 0, _bitmapHeight - 1);
+
+        for (int bx = bMinX; bx <= bMaxX; bx++)
+        {
+            float sampleX = (bx + 0.5f) * CollisionDownscale;
+            float normX = (sampleX - localTop.X) / Mathf.Max(1.0f, halfWidth);
+            if (Mathf.Abs(normX) > 1.0f)
+            {
+                continue;
+            }
+
+            float edgeProfile = Mathf.Sqrt(Mathf.Clamp(1.0f - normX * normX * 0.78f, 0.12f, 1.0f));
+            float colBottomWorldY = alignedTopY + thickness * edgeProfile;
+
+            for (int by = bMinY; by <= bMaxY; by++)
+            {
+                float cellTopY = by * CollisionDownscale;
+                float cellCenterY = (by + 0.5f) * CollisionDownscale;
+                if (cellTopY >= alignedTopY && cellCenterY <= colBottomWorldY)
+                {
+                    SetCollisionBit(bx, by, true);
+                }
+            }
+        }
+
+        MarkChunksDirtyForBitmapRange(bMinX, bMaxX);
+        ScheduleMaskAndCollisionRefresh(checkFloatingIslands: false);
     }
 
     public bool IsSolidAt(Vector2 worldPosition)
@@ -371,36 +359,24 @@ public partial class DestructibleTerrain : Node2D
 
         _collisionBody.CollisionLayer = 1; // Layer 1: Terrain
         _collisionBody.CollisionMask = 0;
+
+        _fallingChunksContainer = GetNodeOrNull<Node2D>("FallingChunks") ?? new Node2D { Name = "FallingChunks" };
+        if (_fallingChunksContainer.GetParent() == null)
+        {
+            AddChild(_fallingChunksContainer);
+        }
     }
 
-    private void GenerateStageTerrainMask(int stageVariant)
+    private void SetCollisionBit(int bx, int by, bool solid)
     {
-        for (int x = 0; x < _width; x++)
-        {
-            float nx = x / (float)_width;
-            float topY = EvaluateTopSurfaceY(nx, stageVariant);
-            float bottomY = EvaluateBottomUndersideY(nx, stageVariant);
+        _collisionBitMap.SetBit(bx, by, solid);
+        int chunkIdx = Mathf.Clamp(bx / _chunkBitmapWidth, 0, CollisionChunkCount - 1);
+        int localBx = bx - chunkIdx * _chunkBitmapWidth;
+        _chunkBitMaps[chunkIdx].SetBit(localBx, by, solid);
+    }
 
-            int yStart = Mathf.Clamp(Mathf.RoundToInt(topY), 160, _height - 60);
-            int yEnd = Mathf.Clamp(Mathf.RoundToInt(bottomY), yStart + 40, _height - 20);
-
-            // Leave slim page margins on far left/right so watercolor island has clean ink borders
-            if (x < 24 || x > _width - 25)
-            {
-                continue;
-            }
-
-            for (int y = yStart; y <= yEnd; y++)
-            {
-                int idx = (y * _width + x) * 4;
-                _rgbaBuffer[idx] = 255;
-                _rgbaBuffer[idx + 1] = 255;
-                _rgbaBuffer[idx + 2] = 255;
-                _rgbaBuffer[idx + 3] = 255;
-            }
-        }
-
-        // Sync initial collision bitmap from pixel buffer
+    private void SyncFullCollisionBitMapFromBuffer()
+    {
         for (int by = 0; by < _bitmapHeight; by++)
         {
             int sy = Mathf.Clamp((int)((by + 0.5f) * CollisionDownscale), 0, _height - 1);
@@ -409,73 +385,276 @@ public partial class DestructibleTerrain : Node2D
             {
                 int sx = Mathf.Clamp((int)((bx + 0.5f) * CollisionDownscale), 0, _width - 1);
                 bool solid = _rgbaBuffer[rowOffset + sx * 4 + 3] >= 128;
-                _collisionBitMap.SetBit(bx, by, solid);
+                SetCollisionBit(bx, by, solid);
             }
         }
     }
 
-    private static float EvaluateTopSurfaceY(float nx, int stageVariant)
+    private void MarkChunksDirtyForBitmapRange(int bMinX, int bMaxX)
     {
-        if (stageVariant == 1)
+        int startChunk = Mathf.Clamp(bMinX / _chunkBitmapWidth, 0, CollisionChunkCount - 1);
+        int endChunk = Mathf.Clamp(bMaxX / _chunkBitmapWidth, 0, CollisionChunkCount - 1);
+        for (int c = startChunk; c <= endChunk; c++)
         {
-            // Stage 2 (Elite): Twin steep highlands with a tall central tactical peak (rewards high-arc shots!)
-            float y2 = 815.0f;
-            y2 -= 240.0f * Gaussian(nx, 0.16f, 0.12f);
-            y2 -= 225.0f * Gaussian(nx, 0.48f, 0.085f);
-            y2 -= 270.0f * Gaussian(nx, 0.80f, 0.15f);
-            y2 += Mathf.Sin(nx * Mathf.Tau * 6.0f) * 9.0f;
-            return y2;
+            _dirtyChunks[c] = true;
+        }
+    }
+
+    private void ScheduleMaskAndCollisionRefresh(bool checkFloatingIslands)
+    {
+        if (checkFloatingIslands && !_islandCheckScheduled)
+        {
+            _islandCheckScheduled = true;
+            CallDeferred(MethodName.CheckAndDetachFloatingIslandsDeferred);
         }
 
-        if (stageVariant >= 2)
-        {
-            // Stage 3 (Exam Boss): Player ridge vs. elevated fortress plateau over a deep central chasm
-            float y3 = 835.0f;
-            y3 -= 250.0f * Gaussian(nx, 0.16f, 0.13f);
-            y3 -= 110.0f * Gaussian(nx, 0.44f, 0.06f);
-            y3 -= 295.0f * Gaussian(nx, 0.78f, 0.17f);
-            y3 += Mathf.Cos(nx * Mathf.Tau * 8.0f) * 7.0f;
-            return y3;
-        }
-
-        // Stage 1 (Default): Left highland, gentle central valley, right highland
-        float y = 795.0f;
-        y -= 235.0f * Gaussian(nx, 0.17f, 0.14f);
-        y -= 65.0f * Gaussian(nx, 0.33f, 0.08f);
-        y -= 60.0f * Gaussian(nx, 0.51f, 0.075f);
-        y -= 255.0f * Gaussian(nx, 0.82f, 0.145f);
-        y += Mathf.Sin(nx * Mathf.Tau * 5.0f) * 10.0f;
-        y += Mathf.Cos(nx * Mathf.Tau * 11.0f + 0.7f) * 5.0f;
-        return y;
-    }
-
-    private static float EvaluateBottomUndersideY(float nx, int stageVariant)
-    {
-        float thinBridge = stageVariant >= 1 ? 55.0f * Gaussian(nx, 0.68f, 0.08f) : 28.0f * Gaussian(nx, 0.76f, 0.09f);
-        return 1005.0f
-            - thinBridge
-            + Mathf.Sin(nx * Mathf.Tau * 3.0f + 0.4f) * 14.0f
-            + Mathf.Cos(nx * Mathf.Tau * 7.0f) * 6.0f;
-    }
-
-    private static float Gaussian(float x, float mean, float sigma)
-    {
-        float d = (x - mean) / sigma;
-        return Mathf.Exp(-0.5f * d * d);
-    }
-
-    private void ScheduleMaskAndCollisionRefresh()
-    {
         if (!_textureDirty)
         {
             _textureDirty = true;
             CallDeferred(MethodName.FlushTextureUpdateDeferred);
         }
 
-        if (!_collisionDirty)
+        if (!_collisionRebuildScheduled)
         {
-            _collisionDirty = true;
-            CallDeferred(MethodName.RebuildCollisionDeferred);
+            _collisionRebuildScheduled = true;
+            CallDeferred(MethodName.RebuildDirtyChunksDeferred);
+        }
+    }
+
+    /// <summary>
+    /// Runs fast BFS Flood Fill on the 480x270 collision bitmap to find any disconnected floating islands
+    /// no longer anchored to the left/right edges or deep bottom bedrock, and turns them into FallingTerrainChunks.
+    /// </summary>
+    private void CheckAndDetachFloatingIslandsDeferred()
+    {
+        if (!_islandCheckScheduled)
+        {
+            return;
+        }
+
+        _islandCheckScheduled = false;
+
+        int w = _bitmapWidth;
+        int h = _bitmapHeight;
+        Array.Clear(_bfsAnchored, 0, _bfsAnchored.Length);
+        Array.Clear(_bfsComponentId, 0, _bfsComponentId.Length);
+
+        // 1. Seed BFS from anchored bedrock zones (left margin, right margin, and deep base bedrock)
+        int qHead = 0;
+        int qTail = 0;
+        int bedrockMinY = h - 38; // y >= ~928px
+
+        for (int by = 0; by < h; by++)
+        {
+            for (int bx = 0; bx < w; bx++)
+            {
+                bool isAnchorEdge = bx <= 8 || bx >= w - 9 || by >= bedrockMinY;
+                if (!isAnchorEdge || !_collisionBitMap.GetBit(bx, by))
+                {
+                    continue;
+                }
+
+                int idx = by * w + bx;
+                if (!_bfsAnchored[idx])
+                {
+                    _bfsAnchored[idx] = true;
+                    _bfsQueue[qTail++] = idx;
+                }
+            }
+        }
+
+        // 2. Flood Fill all anchored terrain cells (4-connected)
+        while (qHead < qTail)
+        {
+            int cur = _bfsQueue[qHead++];
+            int cx = cur % w;
+            int cy = cur / w;
+
+            TryEnqueueAnchored(cx - 1, cy, w, h, ref qTail);
+            TryEnqueueAnchored(cx + 1, cy, w, h, ref qTail);
+            TryEnqueueAnchored(cx, cy - 1, w, h, ref qTail);
+            TryEnqueueAnchored(cx, cy + 1, w, h, ref qTail);
+        }
+
+        // 3. Group remaining unanchored solid cells into disconnected floating island components
+        int nextCompId = 1;
+        bool detachedAny = false;
+
+        for (int by = 0; by < h; by++)
+        {
+            for (int bx = 0; bx < w; bx++)
+            {
+                int startIdx = by * w + bx;
+                if (_bfsAnchored[startIdx] || _bfsComponentId[startIdx] != 0 || !_collisionBitMap.GetBit(bx, by))
+                {
+                    continue;
+                }
+
+                int compId = nextCompId++;
+                int compHead = 0;
+                int compTail = 0;
+                _bfsComponentId[startIdx] = compId;
+                _bfsQueue[compTail++] = startIdx;
+
+                int minBx = bx, maxBx = bx, minBy = by, maxBy = by;
+
+                while (compHead < compTail)
+                {
+                    int cur = _bfsQueue[compHead++];
+                    int cx = cur % w;
+                    int cy = cur / w;
+
+                    if (cx < minBx) minBx = cx;
+                    if (cx > maxBx) maxBx = cx;
+                    if (cy < minBy) minBy = cy;
+                    if (cy > maxBy) maxBy = cy;
+
+                    TryEnqueueDetached(cx - 1, cy, w, h, compId, ref compTail);
+                    TryEnqueueDetached(cx + 1, cy, w, h, compId, ref compTail);
+                    TryEnqueueDetached(cx, cy - 1, w, h, compId, ref compTail);
+                    TryEnqueueDetached(cx, cy + 1, w, h, compId, ref compTail);
+                }
+
+                DetachFloatingIslandComponent(compId, compTail, minBx, maxBx, minBy, maxBy);
+                MarkChunksDirtyForBitmapRange(minBx, maxBx);
+                detachedAny = true;
+            }
+        }
+
+        if (detachedAny)
+        {
+            _textureDirty = true;
+            FlushTextureUpdateDeferred();
+            RebuildDirtyChunksImmediate();
+        }
+    }
+
+    private void TryEnqueueAnchored(int x, int y, int w, int h, ref int qTail)
+    {
+        if (x < 0 || x >= w || y < 0 || y >= h)
+        {
+            return;
+        }
+
+        int idx = y * w + x;
+        if (!_bfsAnchored[idx] && _collisionBitMap.GetBit(x, y))
+        {
+            _bfsAnchored[idx] = true;
+            _bfsQueue[qTail++] = idx;
+        }
+    }
+
+    private void TryEnqueueDetached(int x, int y, int w, int h, int compId, ref int qTail)
+    {
+        if (x < 0 || x >= w || y < 0 || y >= h)
+        {
+            return;
+        }
+
+        int idx = y * w + x;
+        if (!_bfsAnchored[idx] && _bfsComponentId[idx] == 0 && _collisionBitMap.GetBit(x, y))
+        {
+            _bfsComponentId[idx] = compId;
+            _bfsQueue[qTail++] = idx;
+        }
+    }
+
+    private void DetachFloatingIslandComponent(int compId, int cellCount, int minBx, int maxBx, int minBy, int maxBy)
+    {
+        int scale = CollisionDownscale;
+        int pxMinX = Mathf.Clamp(minBx * scale, 0, _width - 1);
+        int pxMaxX = Mathf.Clamp((maxBx + 1) * scale - 1, 0, _width - 1);
+        int pxMinY = Mathf.Clamp(minBy * scale, 0, _height - 1);
+        int pxMaxY = Mathf.Clamp((maxBy + 1) * scale - 1, 0, _height - 1);
+
+        // Always clear detached cells from both master & chunk bitmaps
+        for (int i = 0; i < cellCount; i++)
+        {
+            int idx = _bfsQueue[i];
+            int bx = idx % _bitmapWidth;
+            int by = idx / _bitmapWidth;
+            SetCollisionBit(bx, by, false);
+        }
+
+        // Tiny floating crumbs: silently erase without spawning physics chunk
+        if (cellCount < MinFallingIslandCells)
+        {
+            EraseComponentPixels(compId, pxMinX, pxMaxX, pxMinY, pxMaxY);
+            return;
+        }
+
+        // Real floating island: extract cropped RGBA image with 6px padding so 3.5px ink outline renders cleanly!
+        const int pad = 6;
+        int imgW = (pxMaxX - pxMinX + 1) + pad * 2;
+        int imgH = (pxMaxY - pxMinY + 1) + pad * 2;
+        byte[] chunkBytes = new byte[imgW * imgH * 4];
+
+        for (int y = pxMinY; y <= pxMaxY; y++)
+        {
+            int by = Mathf.Clamp(y / scale, 0, _bitmapHeight - 1);
+            int srcRow = y * _width * 4;
+            int dstRow = (y - pxMinY + pad) * imgW * 4;
+
+            for (int x = pxMinX; x <= pxMaxX; x++)
+            {
+                int bx = Mathf.Clamp(x / scale, 0, _bitmapWidth - 1);
+                if (_bfsComponentId[by * _bitmapWidth + bx] != compId)
+                {
+                    continue;
+                }
+
+                int srcIdx = srcRow + x * 4;
+                if (_rgbaBuffer[srcIdx + 3] == 0)
+                {
+                    continue;
+                }
+
+                int dstIdx = dstRow + (x - pxMinX + pad) * 4;
+                chunkBytes[dstIdx] = _rgbaBuffer[srcIdx];
+                chunkBytes[dstIdx + 1] = _rgbaBuffer[srcIdx + 1];
+                chunkBytes[dstIdx + 2] = _rgbaBuffer[srcIdx + 2];
+                chunkBytes[dstIdx + 3] = _rgbaBuffer[srcIdx + 3];
+
+                // Erase from static terrain buffer
+                _rgbaBuffer[srcIdx + 3] = 0;
+            }
+        }
+
+        Image chunkImage = Image.CreateFromData(imgW, imgH, false, Image.Format.Rgba8, chunkBytes);
+        Vector2 localCenter = new Vector2((pxMinX + pxMaxX) * 0.5f, (pxMinY + pxMaxY) * 0.5f);
+        Vector2 worldCenter = ToGlobal(localCenter);
+        float approxRadius = Mathf.Sqrt(cellCount * scale * scale / Mathf.Pi);
+
+        var fallingChunk = new FallingTerrainChunk { Name = $"FallingIsland_{compId}" };
+        _fallingChunksContainer.AddChild(fallingChunk);
+        fallingChunk.ChunkShattered += (pos, rad) => EmitSignal(SignalName.FallingChunkShattered, pos, rad);
+        fallingChunk.Initialize(
+            chunkImage,
+            worldCenter,
+            approxRadius,
+            cellCount,
+            this,
+            _terrainSprite.Material,
+            Config);
+
+        EmitSignal(SignalName.IslandCollapsed, worldCenter, approxRadius, cellCount);
+    }
+
+    private void EraseComponentPixels(int compId, int pxMinX, int pxMaxX, int pxMinY, int pxMaxY)
+    {
+        int scale = CollisionDownscale;
+        for (int y = pxMinY; y <= pxMaxY; y++)
+        {
+            int by = Mathf.Clamp(y / scale, 0, _bitmapHeight - 1);
+            int row = y * _width * 4;
+            for (int x = pxMinX; x <= pxMaxX; x++)
+            {
+                int bx = Mathf.Clamp(x / scale, 0, _bitmapWidth - 1);
+                if (_bfsComponentId[by * _bitmapWidth + bx] == compId)
+                {
+                    _rgbaBuffer[row + x * 4 + 3] = 0;
+                }
+            }
         }
     }
 
@@ -491,69 +670,88 @@ public partial class DestructibleTerrain : Node2D
         _maskTexture?.Update(_maskImage);
     }
 
-    private void RebuildCollisionDeferred()
+    private void RebuildDirtyChunksDeferred()
     {
-        if (!_collisionDirty)
+        if (!_collisionRebuildScheduled)
         {
             return;
         }
 
-        _collisionDirty = false;
-        RebuildCollisionImmediate();
+        _collisionRebuildScheduled = false;
+        RebuildDirtyChunksImmediate();
     }
 
-    private void RebuildCollisionImmediate()
+    private void RebuildDirtyChunksImmediate()
     {
-        var rect = new Rect2I(0, 0, _bitmapWidth, _bitmapHeight);
-        var rawPolygons = _collisionBitMap.OpaqueToPolygons(rect, PolygonEpsilon);
-
-        int activeCount = 0;
         float scale = CollisionDownscale;
 
-        foreach (Vector2[] rawPoly in rawPolygons)
+        for (int c = 0; c < CollisionChunkCount; c++)
         {
-            if (rawPoly.Length < 3)
+            if (!_dirtyChunks[c])
             {
                 continue;
             }
 
-            Vector2[] scaledPoly = new Vector2[rawPoly.Length];
-            for (int i = 0; i < rawPoly.Length; i++)
-            {
-                scaledPoly[i] = rawPoly[i] * scale;
-            }
-
-            if (CalculatePolygonArea(scaledPoly) < MinPolygonAreaPx)
+            _dirtyChunks[c] = false;
+            int startX = c * _chunkBitmapWidth;
+            int endX = Mathf.Min(_bitmapWidth, startX + _chunkBitmapWidth);
+            int sliceW = endX - startX;
+            if (sliceW <= 0)
             {
                 continue;
             }
 
-            CollisionPolygon2D colPoly;
-            if (activeCount < _collisionPolygons.Count)
+            var rect = new Rect2I(0, 0, sliceW, _bitmapHeight);
+            var rawPolygons = _chunkBitMaps[c].OpaqueToPolygons(rect, PolygonEpsilon);
+            List<CollisionPolygon2D> pool = _chunkPolygons[c];
+
+            int activeCount = 0;
+            Vector2 chunkOffset = new Vector2(startX * scale, 0.0f);
+
+            foreach (Vector2[] rawPoly in rawPolygons)
             {
-                colPoly = _collisionPolygons[activeCount];
-            }
-            else
-            {
-                colPoly = new CollisionPolygon2D
+                if (rawPoly.Length < 3)
                 {
-                    BuildMode = CollisionPolygon2D.BuildModeEnum.Solids
-                };
-                _collisionBody.AddChild(colPoly);
-                _collisionPolygons.Add(colPoly);
+                    continue;
+                }
+
+                Vector2[] scaledPoly = new Vector2[rawPoly.Length];
+                for (int i = 0; i < rawPoly.Length; i++)
+                {
+                    scaledPoly[i] = rawPoly[i] * scale + chunkOffset;
+                }
+
+                if (CalculatePolygonArea(scaledPoly) < MinPolygonAreaPx)
+                {
+                    continue;
+                }
+
+                CollisionPolygon2D colPoly;
+                if (activeCount < pool.Count)
+                {
+                    colPoly = pool[activeCount];
+                }
+                else
+                {
+                    colPoly = new CollisionPolygon2D
+                    {
+                        BuildMode = CollisionPolygon2D.BuildModeEnum.Solids
+                    };
+                    _collisionBody.AddChild(colPoly);
+                    pool.Add(colPoly);
+                }
+
+                colPoly.Polygon = scaledPoly;
+                colPoly.Disabled = false;
+                activeCount++;
             }
 
-            colPoly.Polygon = scaledPoly;
-            colPoly.Disabled = false;
-            activeCount++;
-        }
-
-        // Remove any surplus polygons from previous frames
-        for (int i = _collisionPolygons.Count - 1; i >= activeCount; i--)
-        {
-            CollisionPolygon2D unused = _collisionPolygons[i];
-            _collisionPolygons.RemoveAt(i);
-            unused.QueueFree();
+            for (int i = pool.Count - 1; i >= activeCount; i--)
+            {
+                CollisionPolygon2D unused = pool[i];
+                pool.RemoveAt(i);
+                unused.QueueFree();
+            }
         }
     }
 

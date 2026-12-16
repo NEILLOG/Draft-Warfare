@@ -21,7 +21,7 @@ shader = ExtResource("4_grid_shader")
 shader_parameter/paper_color = Color(0.968627, 0.952941, 0.909804, 1)
 shader_parameter/minor_grid_color = Color(0.49, 0.62, 0.75, 0.2)
 shader_parameter/major_grid_color = Color(0.38, 0.53, 0.68, 0.3)
-shader_parameter/canvas_size = Vector2(1920, 1080)
+shader_parameter/canvas_size = Vector2(3840, 2700)
 shader_parameter/grid_size = 50.0
 shader_parameter/major_every = 5.0
 shader_parameter/line_width = 1.0
@@ -58,8 +58,10 @@ script = ExtResource("15_audio_manager")
 [node name="L0_PaperBackground" type="ColorRect" parent="."]
 z_index = -20
 material = SubResource("ShaderMaterial_grid_bg")
-offset_right = 1920.0
-offset_bottom = 1080.0
+offset_left = -960.0
+offset_top = -960.0
+offset_right = 2880.0
+offset_bottom = 1740.0
 mouse_filter = 2
 color = Color(0.968627, 0.952941, 0.909804, 1)
 

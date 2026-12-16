@@ -414,7 +414,7 @@ public partial class EnemyTankAI : TankBase
         // Red telegraph indicator while enemy is taking its turn
         if (IsActing && !IsDead)
         {
-            Font? font = ThemeDB.FallbackFont;
+            Font? font = FontPalette.MainFont;
             if (font != null)
             {
                 DrawString(

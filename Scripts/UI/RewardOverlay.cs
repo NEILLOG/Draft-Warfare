@@ -228,7 +228,7 @@ public partial class RewardOverlay : Control
         Color blue = Config.PenBlueColor;
         Color ink = Config.InkBlackColor;
         Color pencil = Config.PencilGrayColor;
-        Font? font = ThemeDB.FallbackFont;
+        Font? font = FontPalette.MainFont;
 
         // Soft translucent warm paper veil (no black backdrop)
         DrawRect(new Rect2(Vector2.Zero, view), new Color(paper.R, paper.G, paper.B, 0.82f), true);
@@ -286,7 +286,8 @@ public partial class RewardOverlay : Control
             {
                 DrawString(font, rect.Position + new Vector2(14.0f, 26.0f), card.ShortTag, HorizontalAlignment.Left, -1.0f, 13, pencil);
                 DrawString(font, rect.Position + new Vector2(150.0f, 26.0f), $"{card.ApCost} AP", HorizontalAlignment.Right, 86.0f, 15, card.AccentColor);
-                DrawString(font, rect.Position + new Vector2(14.0f, 60.0f), card.DisplayName, HorizontalAlignment.Left, rect.Size.X - 28.0f, 22, card.AccentColor);
+                CardIconDrawer.DrawCardIcon(this, card, rect.Position + new Vector2(28.0f, 52.0f), 26.0f, card.AccentColor, ink);
+                DrawString(font, rect.Position + new Vector2(48.0f, 60.0f), card.DisplayName, HorizontalAlignment.Left, rect.Size.X - 62.0f, 22, card.AccentColor);
                 DrawLine(rect.Position + new Vector2(14.0f, 72.0f), rect.Position + new Vector2(rect.Size.X - 14.0f, 72.0f), new Color(pencil.R, pencil.G, pencil.B, 0.45f), 1.0f, true);
                 DrawString(font, rect.Position + new Vector2(14.0f, 102.0f), card.Description, HorizontalAlignment.Left, rect.Size.X - 28.0f, 14, ink);
                 if (selected)

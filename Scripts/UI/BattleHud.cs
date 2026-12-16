@@ -330,7 +330,7 @@ public partial class BattleHud : Control
         }
 
         PlayerTankController player = _battleManager.PlayerTank;
-        Font? font = ThemeDB.FallbackFont;
+        Font? font = FontPalette.MainFont;
         Color blue = _config.PenBlueColor;
         Color ink = _config.InkBlackColor;
         Color red = _config.CorrectionRedColor;
@@ -417,7 +417,7 @@ public partial class BattleHud : Control
             return;
         }
 
-        Font? font = ThemeDB.FallbackFont;
+        Font? font = FontPalette.MainFont;
         Color ink = _config.InkBlackColor;
         Color blue = _config.PenBlueColor;
         Color red = _config.CorrectionRedColor;
@@ -474,7 +474,7 @@ public partial class BattleHud : Control
             return;
         }
 
-        Font? font = ThemeDB.FallbackFont;
+        Font? font = FontPalette.MainFont;
         Color blue = _config.PenBlueColor;
         Color red = _config.CorrectionRedColor;
         Color ink = _config.InkBlackColor;
@@ -537,7 +537,7 @@ public partial class BattleHud : Control
             return;
         }
 
-        Font? font = ThemeDB.FallbackFont;
+        Font? font = FontPalette.MainFont;
         if (font == null)
         {
             return;
@@ -570,7 +570,7 @@ public partial class BattleHud : Control
 
     private void DrawNoticeRibbon(Vector2 view)
     {
-        Font? font = ThemeDB.FallbackFont;
+        Font? font = FontPalette.MainFont;
         if (font == null || string.IsNullOrEmpty(_noticeText))
         {
             return;
@@ -621,7 +621,7 @@ public partial class BattleHud : Control
             DrawInkDropShape(center, filled, willSpend, pulse, blue, ink, pencil);
         }
 
-        Font? font = ThemeDB.FallbackFont;
+        Font? font = FontPalette.MainFont;
         if (font != null)
         {
             string label = pendingCost > 0
@@ -697,7 +697,7 @@ public partial class BattleHud : Control
             return;
         }
 
-        Font? font = ThemeDB.FallbackFont;
+        Font? font = FontPalette.MainFont;
         IReadOnlyList<CardData> hand = _battleManager.Deck.Hand;
         int loadedHandIndex = _battleManager.CardResolver.LoadedHandIndex;
         bool isPlayerTurn = _battleManager.Phase == BattlePhase.PlayerTurn;
@@ -766,7 +766,8 @@ public partial class BattleHud : Control
 
             DrawString(font, rect.Position + new Vector2(10.0f, 22.0f), $"[{slot + 1}] {card.ShortTag}", HorizontalAlignment.Left, -1.0f, 11, pencil);
             DrawString(font, rect.Position + new Vector2(114.0f, 22.0f), $"{card.ApCost} AP", HorizontalAlignment.Right, 70.0f, 14, titleColor);
-            DrawString(font, rect.Position + new Vector2(10.0f, 49.0f), card.DisplayName, HorizontalAlignment.Left, rect.Size.X - 20.0f, 17, titleColor);
+            CardIconDrawer.DrawCardIcon(this, card, rect.Position + new Vector2(22.0f, 44.0f), 20.0f, titleColor, ink);
+            DrawString(font, rect.Position + new Vector2(36.0f, 50.0f), card.DisplayName, HorizontalAlignment.Left, rect.Size.X - 44.0f, 16, titleColor);
 
             DrawLine(
                 rect.Position + new Vector2(10.0f, 58.0f),
@@ -805,7 +806,7 @@ public partial class BattleHud : Control
         DrawArc(center, radius, 0.0f, Mathf.Tau, 40, stampCol, 3.2f, true);
         DrawArc(center, radius - 6.0f, 0.0f, Mathf.Tau, 36, new Color(stampCol.R, stampCol.G, stampCol.B, 0.72f), 1.4f, true);
 
-        Font? font = ThemeDB.FallbackFont;
+        Font? font = FontPalette.MainFont;
         if (font != null)
         {
             DrawString(font, center + new Vector2(-50.0f, 4.0f), "結束回合", HorizontalAlignment.Center, 100.0f, 19, stampCol);
@@ -820,7 +821,7 @@ public partial class BattleHud : Control
             return;
         }
 
-        Font? font = ThemeDB.FallbackFont;
+        Font? font = FontPalette.MainFont;
         if (font == null)
         {
             return;

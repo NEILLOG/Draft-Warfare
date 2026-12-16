@@ -158,7 +158,7 @@ public partial class FloatingText : Node2D
 
     public override void _Draw()
     {
-        Font? font = ThemeDB.FallbackFont;
+        Font? font = FontPalette.MainFont;
         if (!_initialized || font == null)
         {
             return;

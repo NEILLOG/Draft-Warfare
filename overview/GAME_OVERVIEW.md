@@ -1,7 +1,7 @@
 # 《草稿戰記（Draft Warfare）》目前版本成品清單與遊戲總覽（As-Built Overview）
 
-> **文件基準**：本文件**完全以目前專案實際已實作、可玩到的程式碼與資源為準**（涵蓋 PoC W1～W3 ＋ 首輪手感調校 ＋ Alpha M1 3 關肉鴿 Mini-Run），不包含尚未實作的未來企劃。  
-> **版本狀態**：Alpha M1（3 關肉鴿牌組循環完整可玩版）  
+> **文件基準**：本文件**完全以目前專案實際已實作、可玩到的程式碼與資源為準**（涵蓋 PoC W1～W3 ＋ 首輪手感調校 ＋ Alpha M1 3 關肉鴿 Mini-Run ＋ Alpha M2 物理與視覺升級），不包含尚未實作的未來企劃。  
+> **版本狀態**：Alpha M2（完整 3 關肉鴿牌組循環 ＋ 鏡頭追彈拉遠 ＋ 孤島坍塌物理 ＋ 手繪圖示與跨平台字型）  
 > **技術基準**：Godot 4.8 Stable（.NET / C# 14 / `net10.0`）｜`GL Compatibility`｜`1920 × 1080`（視窗預設 `1280 × 720`）｜`60 Hz` 確定性物理步進
 
 ---
@@ -131,9 +131,9 @@ ProjectileInFlight（鎖定玩家操作、等待所有砲彈／分裂彈／連�
 
 | 關卡 | 關卡名稱 | 地形特徵 | 敵軍配置 | 戰後結算 |
 | :-: | :--- | :--- | :--- | :--- |
-| **第 1/3 關** | 草稿山谷遭遇戰 | 左右高地＋中央緩谷 | 固定重砲台 (70) ＋ 微幅移動小車 (50) | 進入紅筆批改獎勵 |
-| **第 2/3 關** | 雙重高地防線 `[菁英]` | 雙側高地＋中央高聳尖峰（考驗高拋越山） | 菁英重砲台 (80) ＋ 前鋒小車 A/B (各 55) | 進入紅筆批改獎勵 |
-| **第 3/3 關** | 紅筆教官要塞 `[BOSS]` | 玩家側山脊 vs. 敵方高台要塞＋中央深谷 | 隨堂考教官要塞 (140, 雙發) ＋ 教官護衛車 (55) | 勝利彈出「全關卡制霸」結算 |
+| **第 1/3 關** | 草稿山谷遭遇戰 | 左右高地＋中央緩谷（`ValleyHighlands`） | 固定重砲台 (70) ＋ 微幅移動小車 (50) | 進入紅筆批改獎勵 |
+| **第 2/3 關** | 雙重高地防線 `[菁英]` | 雙側陡峭高地＋中央**懸空紙吊橋與尖塔**（`TwinTowersBridge`，炸斷橋墩會整段坍塌！） | 菁英重砲台 (80) ＋ 前鋒小車 A/B (各 55) | 進入紅筆批改獎勵 |
+| **第 3/3 關** | 紅筆教官要塞 `[BOSS]` | 階梯山脊 vs. 雙層高台要塞＋中央石拱與深淵（`StepFortressChasm`） | 隨堂考教官要塞 (140, 雙發) ＋ 教官護衛車 (55) | 勝利彈出「全關卡制霸」結算 |
 
 ### 3. 戰後「紅筆批改獎勵」規則（`RewardOverlay`）
 - **一、補充草稿卡（三選一，可略過）**：從 9 張可構築卡池中隨機抽出 3 張不重複卡牌供挑選加入牌庫。
@@ -146,15 +146,17 @@ ProjectileInFlight（鎖定玩家操作、等待所有砲彈／分裂彈／連�
 ## 八、視覺、介面與音效清冊（已實作）
 
 - **視覺與 Shader（`Shaders/`）**：
-  - `grid_paper_bg.gdshader`：米白紙底 `#F7F3E8`＋紙紋噪點＋每 `50px` 淡藍灰細格線與每 `250px` 主格線。
-  - `watercolor_terrain.gdshader`：程序化赭石／橄欖綠水彩暈染＋8 方向 Alpha 採樣自動繪製 `3.5px` 深炭黑 `#1A1715` 墨線與內部深色水漬邊緣。
+  - `grid_paper_bg.gdshader`：無縫延伸大畫布（`3840 × 2700`）米白紙底 `#F7F3E8`＋紙紋噪點＋每 `50px` 淡藍灰細格線與每 `250px` 主格線，高拋鏡頭拉遠不露邊。
+  - `watercolor_terrain.gdshader`：程序化赭石／橄欖綠水彩暈染＋8 方向 Alpha 採樣自動繪製 `3.5px` 深炭黑 `#1A1715` 墨線與水漬邊緣；並以 Blue 通道自動區分《紙膠帶修補》區域，呈現半透明米白鋼筆藍斜條紋紙膠帶質感。
+  - **地形 Chunking ＋ Flood Fill 孤島坍塌**：碰撞多邊形分為 4 個水平分塊僅重建髒區塊維持 60 FPS；每次挖洞後執行 BFS Flood Fill 偵測斷裂懸空地形，整塊剝離生成 `FallingTerrainChunk` 翻滾墜落、撞地炸散，重塊砸中下方戰車造成 `8~18` 崩塌壓砸傷！
+  - **跨平台字型與手繪筆觸**：`FontPalette` 統一管理全遊戲字型（放入 `Assets/Fonts/handwriting_main.ttf` 即自動套用開源手寫字型，預設使用跨平台繁中 `SystemFont`）；10 張卡皆繪有專屬鋼筆小插圖（`CardIconDrawer`），戰車具滾輪轉動動畫與手繪陰影筆觸。
   - 戰鬥色票：鋼筆藍 `#1D5B9E`（我方／AP／主介面）、批改紅 `#C83228`（敵軍／暴擊／高拋／紅章）、2B 鉛筆灰 `#7A7874`（預測線／上次刻痕）。
 - **七分留白紙張介面（零不透明黑底框）**：
-  - `BattleHud`：頂部精簡為關卡名／回合／方格紙格數移動條／音量控制／遺物列／中央風速刻度尺＋天空飄動風絲／右側敵軍列表（移除多餘頂部血條）；左下 AP 墨滴（裝填待發閃爍）＋牌庫檢視；底部常駐主砲＋4 張手牌便條紙；右下老師紅筆圓章「結束回合」。
-  - `RewardOverlay`：考卷批改風格戰後獎勵畫面。
+  - `BattleHud`：頂部精簡為關卡名／回合／方格紙格數移動條／音量控制／遺物列／中央風速刻度尺＋天空飄動風絲／右側敵軍列表（移除多餘頂部血條）；左下 AP 墨滴（裝填待發閃爍）＋牌庫檢視；底部常駐主砲＋4 張手牌便條紙（附鋼筆小插圖）；右下老師紅筆圓章「結束回合」。
+  - `RewardOverlay`：考卷批改風格戰後獎勵畫面（含卡牌小插圖）。
   - `ResultOverlay`：紅筆打勾「全關卡制霸」／紅筆叉號「戰車損毀」結算畫面，附一鍵重開。
 - **打擊感（Juice）與飄字**：
-  - `CameraRig`：分級鏡頭震動、微幅縮放回饋、滑鼠滾輪縮放、真實牆鐘計時 `0.04s` 命中頓幀（Hitstop）。
+  - `CameraRig`：動態追蹤飛行中砲彈、高拋自動平滑拉遠（最低 `0.70x`）確保最高點與落點盡收眼底、落點短暫停留後平滑回正，搭配分級震動、微幅縮放回饋、滾輪縮放與真實牆鐘 `0.04s` 命中頓幀。
   - `ExplosionParticles`：水彩墨滴＋撕碎紙屑＋雙層黑墨衝擊波（《立可白轟炸》為白濁立可白飛濺）。
   - `TankBase`：所有我方與敵方單位開火時皆觸發手繪尖刺槍口火焰、硝煙團與砲管後座力回彈。
   - `FloatingText`：紅筆放大彈跳飄字（支援 `100分! Q.E.D.`、`漂亮! 高拋x2`、`↓ 重摔!`、`✕ 墜出戰場!`、`△ 三連分裂!`、`紙膠帶修補!`），具自動垂直排位防重疊。
@@ -179,11 +181,11 @@ Draft-Warfare/
 │   └── UI/               # BattleHud, RewardOverlay, ResultOverlay, FloatingText
 ├── Shaders/              # grid_paper_bg.gdshader, watercolor_terrain.gdshader
 ├── Scripts/
-│   ├── Core/             # GameConfig, BallisticMath, BattleManager, RunManager, AudioManager
+│   ├── Core/             # GameConfig, BallisticMath, BattleManager, RunManager, AudioManager, FontPalette
 │   ├── Cards/            # CardData, DeckManager, RelicData, RelicManager, CardEffectResolver
 │   ├── Combat/           # TankBase, PlayerTankController, EnemyTankAI, Projectile, TrajectoryPreview, ExplosionParticles
-│   ├── Terrain/          # DestructibleTerrain
-│   └── UI/               # BattleHud, RewardOverlay, ResultOverlay, FloatingText, CameraRig
+│   ├── Terrain/          # DestructibleTerrain, TerrainGenerator, FallingTerrainChunk
+│   └── UI/               # BattleHud, RewardOverlay, ResultOverlay, FloatingText, CameraRig, CardIconDrawer
 ├── overview/
 │   └── GAME_OVERVIEW.md  # 本文件（以目前實作為準的成品總覽）
 ├── docs/

@@ -382,7 +382,7 @@ public partial class PlayerTankController : TankBase
         Color paperHalo = Config.PaperBackgroundColor;
         Color arcColor = new Color(PrimaryInkColor.R, PrimaryInkColor.G, PrimaryInkColor.B, 0.78f);
         Color wedgeFill = new Color(PrimaryInkColor.R, PrimaryInkColor.G, PrimaryInkColor.B, 0.08f);
-        Font? font = ThemeDB.FallbackFont;
+        Font? font = FontPalette.MainFont;
 
         // Horizontal 0-degree drafting baseline so the arc immediately reads as a protractor
         DrawLine(pivot, pivot + new Vector2(FacingDirection * (radius + 10.0f), 0.0f), new Color(PencilGrayColor.R, PencilGrayColor.G, PencilGrayColor.B, 0.42f), 1.5f, true);
@@ -523,7 +523,7 @@ public partial class PlayerTankController : TankBase
         // Hand-inked border
         DrawRect(new Rect2(origin, new Vector2(barWidth, barHeight)), CharcoalInkColor, false, 1.8f);
 
-        Font? font = ThemeDB.FallbackFont;
+        Font? font = FontPalette.MainFont;
 
         // 2B Pencil Notch for previous shot power
         if (HasLastShot)
