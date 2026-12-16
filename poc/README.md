@@ -10,6 +10,8 @@
 
 ## 文件索引
 - [`SPEC.md`](./SPEC.md)：完整技術架構、Win/macOS 跨平台開發紅線、專案目錄與類別契約、物理與卡牌數值常數、美術佔位規格，以及第 1～3 週 AGY 交付票單（W1-01 ～ W3-04）。
+- [`PLAYTEST_RELEASE.md`](./PLAYTEST_RELEASE.md)：雙平台正式版打包步驟、Itch.io 發布文案、15 秒短片分鏡與盲測問卷。
+- [`docs/ROADMAP.md`](../docs/ROADMAP.md)：下一階段（Alpha M1 Mini-Run → Alpha M2 物理與視覺升級 → Beta 完整版 GDD）開發計劃。
 
 ## 技術環境
 - **引擎**：Godot 4.8 Stable（.NET / Mono 版）
