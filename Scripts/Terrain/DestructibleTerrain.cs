@@ -76,6 +76,89 @@ public partial class DestructibleTerrain : Node2D
     }
 
     /// <summary>
+    /// Adds a flat-topped rounded-underside washi-tape support platform strictly BELOW topSurfaceWorldY,
+    /// aligned to the collision downscale grid so a tank standing above never clips or jitters.
+    /// </summary>
+    public void AddFlatSupportPlatform(Vector2 centerTopWorldPos, float halfWidth, float thickness)
+    {
+        if (halfWidth <= 4.0f || thickness <= 4.0f)
+        {
+            return;
+        }
+
+        Vector2 localTop = ToLocal(centerTopWorldPos);
+        // Align top edge strictly to CollisionDownscale grid so downscaled physics polygon never pokes upward
+        int alignedTopY = Mathf.CeilToInt(localTop.Y / CollisionDownscale) * CollisionDownscale;
+        int bottomLimitY = Mathf.Clamp(alignedTopY + Mathf.CeilToInt(thickness), alignedTopY + CollisionDownscale, _height - 25);
+
+        int minX = Mathf.Clamp(Mathf.RoundToInt(localTop.X - halfWidth), 24, _width - 25);
+        int maxX = Mathf.Clamp(Mathf.RoundToInt(localTop.X + halfWidth), 24, _width - 25);
+        int minY = Mathf.Clamp(alignedTopY, 140, _height - 25);
+
+        if (minX > maxX || minY >= bottomLimitY)
+        {
+            return;
+        }
+
+        bool anyChanged = false;
+        for (int x = minX; x <= maxX; x++)
+        {
+            float normX = (x - localTop.X) / Mathf.Max(1.0f, halfWidth);
+            // Smooth rounded tape underside: full thickness in center, tapering gracefully near edges
+            float edgeProfile = Mathf.Sqrt(Mathf.Clamp(1.0f - normX * normX * 0.78f, 0.12f, 1.0f));
+            int colBottomY = Mathf.Clamp(alignedTopY + Mathf.RoundToInt(thickness * edgeProfile), minY + CollisionDownscale, bottomLimitY);
+
+            for (int y = minY; y <= colBottomY; y++)
+            {
+                int idx = (y * _width + x) * 4;
+                if (_rgbaBuffer[idx + 3] != 255)
+                {
+                    _rgbaBuffer[idx] = 255;
+                    _rgbaBuffer[idx + 1] = 255;
+                    _rgbaBuffer[idx + 2] = 255;
+                    _rgbaBuffer[idx + 3] = 255;
+                    anyChanged = true;
+                }
+            }
+        }
+
+        if (!anyChanged)
+        {
+            return;
+        }
+
+        int bMinX = Mathf.Clamp(minX / CollisionDownscale, 0, _bitmapWidth - 1);
+        int bMaxX = Mathf.Clamp(maxX / CollisionDownscale, 0, _bitmapWidth - 1);
+        int bMinY = Mathf.Clamp(minY / CollisionDownscale, 0, _bitmapHeight - 1);
+        int bMaxY = Mathf.Clamp(bottomLimitY / CollisionDownscale, 0, _bitmapHeight - 1);
+
+        for (int bx = bMinX; bx <= bMaxX; bx++)
+        {
+            float sampleX = (bx + 0.5f) * CollisionDownscale;
+            float normX = (sampleX - localTop.X) / Mathf.Max(1.0f, halfWidth);
+            if (Mathf.Abs(normX) > 1.0f)
+            {
+                continue;
+            }
+
+            float edgeProfile = Mathf.Sqrt(Mathf.Clamp(1.0f - normX * normX * 0.78f, 0.12f, 1.0f));
+            float colBottomWorldY = alignedTopY + thickness * edgeProfile;
+
+            for (int by = bMinY; by <= bMaxY; by++)
+            {
+                float cellTopY = by * CollisionDownscale;
+                float cellCenterY = (by + 0.5f) * CollisionDownscale;
+                if (cellTopY >= alignedTopY && cellCenterY <= colBottomWorldY)
+                {
+                    _collisionBitMap.SetBit(bx, by, true);
+                }
+            }
+        }
+
+        ScheduleMaskAndCollisionRefresh();
+    }
+
+    /// <summary>
     /// Adds solid watercolor/washi-tape terrain back into the mask (used by WashiTapeRepair card).
     /// </summary>
     public void AddTerrainCircle(Vector2 worldPosition, float radius)

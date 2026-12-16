@@ -570,9 +570,11 @@ public partial class BattleManager : Node2D
                 break;
 
             case CardSpecialEffect.WashiTapeRepair:
-                float patchRadius = card != null && card.BlastRadius > 0.0f ? card.BlastRadius : 46.0f;
-                Vector2 patchCenter = _playerTank.GlobalPosition + new Vector2(0.0f, 22.0f);
-                _terrain.AddTerrainCircle(patchCenter, patchRadius);
+                float halfWidth = card != null && card.BlastRadius > 0.0f ? card.BlastRadius * 1.35f : 62.0f;
+                // Place flat top strictly below SV-01 capsule bottom (+13px radius + 4px safety margin)
+                // so the tank settles cleanly onto the fresh tape platform without ever clipping or jittering.
+                Vector2 supportTop = _playerTank.GlobalPosition + new Vector2(0.0f, 17.0f);
+                _terrain.AddFlatSupportPlatform(supportTop, halfWidth, thickness: 42.0f);
                 int healed = _playerTank.Heal(14);
                 _audioManager?.PlayPaperStamp(isHeavyStamp: true);
                 SpawnFloatingText(
