@@ -200,6 +200,8 @@ Draft-Warfare/
 ├── overview/
 │   └── GAME_OVERVIEW.md  # 本文件（以目前實作為準的成品總覽）
 ├── docs/
-│   └── ROADMAP.md        # Alpha → Beta 後續開發規劃
-└── poc/                  # PoC 階段規格書與雙平台打包腳本
+│   ├── SPEC.md           # 遊戲整體技術架構、跨平台紅線與美術原則
+│   ├── ROADMAP.md        # 開發里程碑、施工狀態與完工日期
+│   └── TODO.md           # 試玩優化待辦與中長期新構想清單
+└── poc/                  # 3 週 PoC 歸檔紀錄與雙平台打包腳本
 ```
