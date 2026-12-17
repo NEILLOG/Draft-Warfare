@@ -54,6 +54,37 @@ public partial class PlayerTankController : TankBase
     public float PreviewChargeRatio =>
         IsCharging ? ChargeRatio : (Config?.IdlePreviewChargeRatio ?? 0.5f);
 
+    public int IdlePreviewSteps => VehicleKind == PlayerVehicleKind.ScoutMortar ? 18 : (Config?.GhostStepsDefault ?? 12);
+
+    public bool IsDirectFireAngle(float elevationDeg) =>
+        VehicleKind == PlayerVehicleKind.HeavyTiger && elevationDeg <= 28.0f;
+
+    public bool IsHighArcAngle(float elevationDeg) =>
+        elevationDeg >= (EffectiveHighArcThresholdDeg > 0.0f ? EffectiveHighArcThresholdDeg : (Config?.HighArcThresholdDeg ?? 55.0f));
+
+    /// <summary>
+    /// Shared deterministic launch speed helper used by both ReleaseChargeAndFire and TrajectoryPreview.
+    /// SV-01 Heavy Tiger gets +15% muzzle velocity on flat direct-fire shots (<= 28 deg)!
+    /// </summary>
+    public float EvaluateEffectiveLaunchSpeed(float chargeRatio, float elevationDeg)
+    {
+        float baseSpeed = (Config ?? GameConfig.CreateDefault()).EvaluateLaunchSpeed(chargeRatio);
+        return IsDirectFireAngle(elevationDeg) ? baseSpeed * 1.15f : baseSpeed;
+    }
+
+    /// <summary>
+    /// Shared deterministic wind damping for High-Arc playability:
+    /// SV-02 Mortar stabilizes high-arc wind drift (0.62x); general high-arc gets light stabilization (0.78x).
+    /// </summary>
+    public float EvaluateVehicleWindScale(float elevationDeg)
+    {
+        if (IsHighArcAngle(elevationDeg))
+        {
+            return VehicleKind == PlayerVehicleKind.ScoutMortar ? 0.62f : 0.78f;
+        }
+        return 1.0f;
+    }
+
     private enum ChargeTriggerSource
     {
         None,
@@ -71,12 +102,12 @@ public partial class PlayerTankController : TankBase
         if (VehicleKind == PlayerVehicleKind.HeavyTiger)
         {
             UnitName = "SV-01 矮胖虎";
-            FallDamageResistance = 0.25f;
+            FallDamageResistance = 0.30f;
         }
         else
         {
-            UnitName = "SV-02 鉛筆偵察車";
-            HighArcBonusOffsetDeg = -5.0f;
+            UnitName = "SV-02 迫擊車";
+            HighArcBonusOffsetDeg = -7.0f;
         }
 
         base._Ready();
@@ -391,7 +422,7 @@ public partial class PlayerTankController : TankBase
 
         CancelChargeInternal(emitSignal: false);
 
-        float launchSpeed = Config.EvaluateLaunchSpeed(firedRatio);
+        float launchSpeed = EvaluateEffectiveLaunchSpeed(firedRatio, firedElevation);
         Vector2 muzzlePos = GetMuzzleGlobalPosition();
         Vector2 launchVel = BallisticMath.ComputeLaunchVelocity(firedElevation, firedFacing, launchSpeed);
 
@@ -409,13 +440,43 @@ public partial class PlayerTankController : TankBase
     {
         base._Draw();
 
-        if (VehicleKind == PlayerVehicleKind.ScoutMortar && !IsDead)
+        if (!IsDead)
         {
-            // Sleek pen-nib radio mast distinguishing SV-02 Scout Mortar from SV-01 Heavy Tiger
-            Vector2 mastBase = new Vector2(-FacingDirection * 12.0f, -18.0f);
-            Vector2 mastTip = mastBase + new Vector2(-FacingDirection * 5.0f, -14.0f);
-            DrawLine(mastBase, mastTip, CharcoalInkColor, 1.8f, true);
-            DrawCircle(mastTip, 3.0f, PrimaryInkColor);
+            if (VehicleKind == PlayerVehicleKind.HeavyTiger)
+            {
+                // Distinct front steel assault dozer plow on SV-01 Heavy Tiger (flat-fire rusher silhouette!)
+                float f = FacingDirection;
+                Vector2[] plow =
+                {
+                    new(f * 20.0f, -6.0f),
+                    new(f * 30.0f, 3.0f),
+                    new(f * 27.0f, 13.0f),
+                    new(f * 18.0f, 11.0f)
+                };
+                DrawColoredPolygon(plow, new Color(PrimaryInkColor.R, PrimaryInkColor.G, PrimaryInkColor.B, 0.34f));
+                DrawPolyline(new[] { plow[0], plow[1], plow[2], plow[3], plow[0] }, CharcoalInkColor, 2.2f, true);
+            }
+            else
+            {
+                // Distinct rear recoil spade + tall radio antenna with red pennant on SV-02 Mortar!
+                float f = FacingDirection;
+                Vector2 mastBase = new Vector2(-f * 13.0f, -18.0f);
+                Vector2 mastTip = mastBase + new Vector2(-f * 5.0f, -20.0f);
+                DrawLine(mastBase, mastTip, CharcoalInkColor, 1.9f, true);
+                Vector2[] flag =
+                {
+                    mastTip,
+                    mastTip + new Vector2(-f * 11.0f, 3.5f),
+                    mastTip + new Vector2(0.0f, 7.0f)
+                };
+                DrawColoredPolygon(flag, CorrectionRedColor);
+
+                // Rear mortar stabilizing spade
+                Vector2 spadeTop = new Vector2(-f * 19.0f, 0.0f);
+                Vector2 spadeFoot = new Vector2(-f * 27.0f, 13.0f);
+                DrawLine(spadeTop, spadeFoot, CharcoalInkColor, 2.8f, true);
+                DrawLine(spadeFoot + new Vector2(-f * 4.0f, 0.0f), spadeFoot + new Vector2(f * 3.0f, 0.0f), CharcoalInkColor, 2.4f, true);
+            }
         }
 
         if (IsDead || Config == null)
@@ -519,7 +580,7 @@ public partial class PlayerTankController : TankBase
             DrawString(font, maxPos + new Vector2(xOff, 2.0f), maxTxt, HorizontalAlignment.Left, -1.0f, 14, PencilGrayColor);
         }
 
-        // High-arc threshold marker (updates dynamically with LongSetSquare relic!)
+        // High-arc or Flat-Fire Assault zone marker on the protractor
         float highArcDeg = EffectiveHighArcThresholdDeg > 0.0f ? EffectiveHighArcThresholdDeg : Config.HighArcThresholdDeg;
         if (highArcDeg >= ElevationMinDeg && highArcDeg <= ElevationMaxDeg)
         {
@@ -533,6 +594,17 @@ public partial class PlayerTankController : TankBase
                 DrawString(font, hLabelPos, highTxt, HorizontalAlignment.Left, -1.0f, 14, CorrectionRedColor);
             }
         }
+        else if (VehicleKind == PlayerVehicleKind.HeavyTiger && 28.0f >= ElevationMinDeg && 28.0f <= ElevationMaxDeg)
+        {
+            Vector2 flatDir = BallisticMath.ComputeFireDirection(28.0f, FacingDirection);
+            DrawLine(pivot + flatDir * (radius - 13.0f), pivot + flatDir * (radius + 7.0f), PrimaryInkColor, 2.6f, true);
+            if (font != null && Mathf.Abs(ElevationDeg - 28.0f) > 7.0f)
+            {
+                Vector2 fLabelPos = pivot + flatDir * (radius + 14.0f) + new Vector2(FacingDirection >= 0 ? 4.0f : -72.0f, 5.0f);
+                DrawStringOutline(font, fLabelPos, "≤28°平射衝鋒", HorizontalAlignment.Left, -1.0f, 13, 4, paperHalo);
+                DrawString(font, fLabelPos, "≤28°平射衝鋒", HorizontalAlignment.Left, -1.0f, 13, PrimaryInkColor);
+            }
+        }
 
         // 2B Pencil Notch for previous shot elevation
         if (HasLastShot && LastShotFacing == FacingDirection)
@@ -544,16 +616,17 @@ public partial class PlayerTankController : TankBase
             DrawCircle(pivot + lastDir * (radius + 15.5f), 4.0f, PencilGrayColor);
         }
 
-        // Floating last-shot calibration readout perched cleanly right beside the protractor!
+        // Floating last-shot calibration readout perched cleanly right beside the protractor (in grid units!)
         if (font != null && HasLastShot)
         {
-            string lastFloatTxt = $"上次 {Mathf.RoundToInt(LastShotAngleDeg)}° · {Mathf.RoundToInt(LastShotPowerRatio * 100.0f)}%";
+            float lastGrids = LastShotPowerRatio * 10.0f;
+            string lastFloatTxt = $"上次 {Mathf.RoundToInt(LastShotAngleDeg)}° · {lastGrids:0.0}格";
             Vector2 floatPos = pivot + new Vector2(FacingDirection >= 0 ? 18.0f : -168.0f, -(radius + 26.0f));
             DrawStringOutline(font, floatPos, lastFloatTxt, HorizontalAlignment.Left, -1.0f, 16, 5, paperHalo);
             DrawString(font, floatPos, lastFloatTxt, HorizontalAlignment.Left, -1.0f, 16, PencilGrayColor);
             DrawLine(
                 floatPos + new Vector2(0.0f, 5.0f),
-                floatPos + new Vector2(126.0f, 5.0f),
+                floatPos + new Vector2(132.0f, 5.0f),
                 new Color(PencilGrayColor.R, PencilGrayColor.G, PencilGrayColor.B, 0.55f),
                 1.4f,
                 true);
@@ -581,15 +654,23 @@ public partial class PlayerTankController : TankBase
             return;
         }
 
-        const float barWidth = 128.0f;
-        const float barHeight = 11.0f;
+        // High-contrast 10-grid segmented gauge (M4): opaque warm-paper backing so terrain never swallows it!
+        const int segments = 10;
+        const float barWidth = 170.0f;
+        const float barHeight = 16.0f;
         var origin = new Vector2(-barWidth * 0.5f, 26.0f);
+        Color paperBacking = new Color(0.985f, 0.968f, 0.928f, 0.96f);
         Color paperHalo = Config?.PaperBackgroundColor ?? Colors.White;
 
-        // Transparent paper gauge outline (no opaque black box)
-        DrawRect(new Rect2(origin, new Vector2(barWidth, barHeight)), new Color(CharcoalInkColor.R, CharcoalInkColor.G, CharcoalInkColor.B, 0.10f), true);
+        // Crisp paper plaque + charcoal border
+        var plaque = new Rect2(origin.X - 4.0f, origin.Y - 4.0f, barWidth + 8.0f, barHeight + 8.0f);
+        DrawRect(plaque, paperBacking, true);
+        DrawRect(plaque, new Color(CharcoalInkColor.R, CharcoalInkColor.G, CharcoalInkColor.B, 0.55f), false, 1.3f);
 
-        // Active charge fill
+        // Inner empty track
+        DrawRect(new Rect2(origin, new Vector2(barWidth, barHeight)), new Color(CharcoalInkColor.R, CharcoalInkColor.G, CharcoalInkColor.B, 0.08f), true);
+
+        // Continuous precision fill (underlying 1~100% precision)
         if (IsCharging)
         {
             bool atPeak = _chargeDirection == 0;
@@ -597,35 +678,56 @@ public partial class PlayerTankController : TankBase
             DrawRect(new Rect2(origin, new Vector2(barWidth * ChargeRatio, barHeight)), fillCol, true);
         }
 
-        // Hand-inked border
-        DrawRect(new Rect2(origin, new Vector2(barWidth, barHeight)), CharcoalInkColor, false, 1.8f);
+        // 10 crisp grid ticks (every 10%, extra bold at 5.0 midpoint)
+        float cellW = barWidth / segments;
+        for (int i = 1; i < segments; i++)
+        {
+            float tx = origin.X + i * cellW;
+            bool isMid = i == 5;
+            Color tickCol = isMid ? CharcoalInkColor : new Color(CharcoalInkColor.R, CharcoalInkColor.G, CharcoalInkColor.B, 0.65f);
+            DrawLine(new Vector2(tx, origin.Y), new Vector2(tx, origin.Y + barHeight), tickCol, isMid ? 2.2f : 1.3f, true);
+        }
+
+        // Outer charcoal gauge border
+        DrawRect(new Rect2(origin, new Vector2(barWidth, barHeight)), CharcoalInkColor, false, 2.2f);
 
         Font? font = FontPalette.MainFont;
 
-        // 2B Pencil Notch for previous shot power
+        // Prominent Red/Charcoal Notch for previous shot power right on the 10-grid bar!
         if (HasLastShot)
         {
             float notchX = origin.X + barWidth * LastShotPowerRatio;
-            DrawLine(new Vector2(notchX, origin.Y - 5.0f), new Vector2(notchX, origin.Y + barHeight + 5.0f), PencilGrayColor, 2.8f, true);
+            DrawLine(new Vector2(notchX, origin.Y - 7.0f), new Vector2(notchX, origin.Y + barHeight + 6.0f), CorrectionRedColor, 3.0f, true);
             Vector2[] tri =
             {
-                new(notchX, origin.Y - 4.0f),
-                new(notchX - 4.5f, origin.Y - 10.5f),
-                new(notchX + 4.5f, origin.Y - 10.5f)
+                new(notchX, origin.Y - 5.0f),
+                new(notchX - 5.5f, origin.Y - 12.5f),
+                new(notchX + 5.5f, origin.Y - 12.5f)
             };
-            DrawColoredPolygon(tri, PencilGrayColor);
+            DrawColoredPolygon(tri, CorrectionRedColor);
         }
 
-        if (font != null && IsCharging)
+        if (font != null)
         {
-            int pct = Mathf.RoundToInt(ChargeRatio * 100.0f);
-            string liveText = HasLastShot
-                ? $"{pct}%（上次 {Mathf.RoundToInt(LastShotPowerRatio * 100.0f)}%）"
-                : $"{pct}%";
-            Vector2 txtPos = new Vector2(origin.X - 36.0f, origin.Y + barHeight + 19.0f);
-            Color txtCol = _chargeDirection == 0 ? CorrectionRedColor : PrimaryInkColor;
-            DrawStringOutline(font, txtPos, liveText, HorizontalAlignment.Center, barWidth + 72.0f, 15, 4, paperHalo);
-            DrawString(font, txtPos, liveText, HorizontalAlignment.Center, barWidth + 72.0f, 15, txtCol);
+            // Subtle 1 / 5 / 10 ruler labels under the ticks
+            if (IsCharging)
+            {
+                float curGrids = ChargeRatio * 10.0f;
+                string liveText = HasLastShot
+                    ? $"{curGrids:0.0} 格（上次 {LastShotPowerRatio * 10.0f:0.0} 格）"
+                    : $"{curGrids:0.0} / 10 格";
+                Vector2 txtPos = new Vector2(origin.X - 42.0f, origin.Y + barHeight + 21.0f);
+                Color txtCol = _chargeDirection == 0 ? CorrectionRedColor : PrimaryInkColor;
+                DrawStringOutline(font, txtPos, liveText, HorizontalAlignment.Center, barWidth + 84.0f, 15, 5, paperHalo);
+                DrawString(font, txtPos, liveText, HorizontalAlignment.Center, barWidth + 84.0f, 15, txtCol);
+            }
+            else if (HasLastShot)
+            {
+                string memoText = $"上次力道 {LastShotPowerRatio * 10.0f:0.0} / 10 格";
+                Vector2 txtPos = new Vector2(origin.X - 30.0f, origin.Y + barHeight + 19.0f);
+                DrawStringOutline(font, txtPos, memoText, HorizontalAlignment.Center, barWidth + 60.0f, 13, 4, paperHalo);
+                DrawString(font, txtPos, memoText, HorizontalAlignment.Center, barWidth + 60.0f, 13, CorrectionRedColor);
+            }
         }
     }
 }

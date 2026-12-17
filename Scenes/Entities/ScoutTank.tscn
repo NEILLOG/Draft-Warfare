@@ -12,12 +12,12 @@ collision_layer = 2
 collision_mask = 1
 script = ExtResource("1_player_ctrl")
 Config = ExtResource("2_game_config")
-UnitName = "SV-02 鉛筆偵察車"
+UnitName = "SV-02 鉛筆迫擊車"
 MaxHp = 75
-MoveSpeed = 185.0
-ElevationMinDeg = 25.0
-ElevationMaxDeg = 80.0
-InitialElevationDeg = 54.0
+MoveSpeed = 195.0
+ElevationMinDeg = 28.0
+ElevationMaxDeg = 84.0
+InitialElevationDeg = 58.0
 InitialFacingDirection = 1
 IsPlayerTeam = true
 BarrelLength = 38.0
@@ -25,7 +25,7 @@ VehicleKind = 1
 IsActiveSquadUnit = false
 TurnMoveLimitPx = 350.0
 FuelRegenPerTurnPx = 200.0
-HighArcBonusOffsetDeg = -5.0
+HighArcBonusOffsetDeg = -7.0
 
 [node name="CollisionShape" type="CollisionShape2D" parent="."]
 rotation = 1.5708

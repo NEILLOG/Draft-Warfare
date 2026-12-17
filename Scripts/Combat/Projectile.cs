@@ -55,6 +55,9 @@ public partial class Projectile : Node2D
     private float _blastRadius = 35.0f;
     private float? _highArcThresholdOverride;
     private float? _critMultiplierOverride;
+    private Vector2 _launchOriginWorld;
+    private bool _directFireAssaultEligible;
+    private float _highArcSplashBonusPx;
     private Color _accentColor = Color.FromHtml("#C83228");
     private bool _launched;
     private bool _hasSplit;
@@ -83,13 +86,16 @@ public partial class Projectile : Node2D
         bool verticalDrill = false,
         float? highArcThresholdOverrideDeg = null,
         float? critMultiplierOverride = null,
-        bool startAlreadyPassedApex = false)
+        bool startAlreadyPassedApex = false,
+        bool directFireAssaultEligible = false,
+        float highArcSplashBonusPx = 0.0f)
     {
         Config = config ?? Config ?? GameConfig.CreateDefault();
         _terrain = terrain;
         _shooterRid = shooter != null ? shooter.GetRid() : new Rid();
 
         GlobalPosition = startWorldPos;
+        _launchOriginWorld = startWorldPos;
         Velocity = initialVelocity;
         _wind = wind;
         _gravity = Config.Gravity;
@@ -106,6 +112,8 @@ public partial class Projectile : Node2D
         FiredByPlayer = firedByPlayer;
         _highArcThresholdOverride = highArcThresholdOverrideDeg;
         _critMultiplierOverride = critMultiplierOverride;
+        _directFireAssaultEligible = directFireAssaultEligible;
+        _highArcSplashBonusPx = highArcSplashBonusPx;
         _accentColor = accentColor ?? Config.CorrectionRedColor;
 
         FlightTime = 0.0f;
@@ -288,7 +296,11 @@ public partial class Projectile : Node2D
         // (For VerticalDrill / Heavy Eraser, blasts #2 and #3 are chained with dramatic delay by BattleManager)
         _terrain?.CarveCircle(impactPos, _blastRadius);
 
-        // 2. Apply blast damage to all tanks in blast radius
+        // 2. Apply blast damage to all tanks in blast radius (High-Arc gets forgiving shockwave splash!)
+        float highArcThreshold = _highArcThresholdOverride ?? (Config?.HighArcThresholdDeg ?? 55.0f);
+        bool qualifiedHighArcShockwave = FiredByPlayer && PassedApex && LaunchElevationDeg >= highArcThreshold && _highArcSplashBonusPx > 0.0f;
+        float damageRadius = _blastRadius + (qualifiedHighArcShockwave ? _highArcSplashBonusPx : 0.0f);
+
         Godot.Collections.Array<Node> tankNodes = GetTree().GetNodesInGroup(TankBase.TanksGroupName);
         foreach (Node node in tankNodes)
         {
@@ -299,7 +311,7 @@ public partial class Projectile : Node2D
 
             bool isDirect = tank == directHitTank;
             float dist = impactPos.DistanceTo(tank.GetHitboxCenterGlobal());
-            float effectiveRadius = _blastRadius + tank.BlastHitboxRadius;
+            float effectiveRadius = damageRadius + tank.BlastHitboxRadius;
 
             if (!isDirect && dist > effectiveRadius)
             {
@@ -307,11 +319,11 @@ public partial class Projectile : Node2D
             }
 
             float falloff = 1.0f;
-            if (!isDirect && dist > _blastRadius * 0.5f)
+            if (!isDirect && dist > damageRadius * 0.5f)
             {
-                float span = Mathf.Max(1.0f, effectiveRadius - _blastRadius * 0.5f);
-                float t = Mathf.Clamp((dist - _blastRadius * 0.5f) / span, 0.0f, 1.0f);
-                falloff = Mathf.Lerp(1.0f, 0.4f, t);
+                float span = Mathf.Max(1.0f, effectiveRadius - damageRadius * 0.5f);
+                float t = Mathf.Clamp((dist - damageRadius * 0.5f) / span, 0.0f, 1.0f);
+                falloff = Mathf.Lerp(1.0f, 0.45f, t);
             }
 
             bool playerHittingEnemy = FiredByPlayer && !tank.IsPlayerTeam;
@@ -328,18 +340,34 @@ public partial class Projectile : Node2D
                 _highArcThresholdOverride,
                 _critMultiplierOverride);
 
+            int finalDamage = eval.FinalDamage;
+            string calloutTag = eval.CalloutTag;
+
+            // Rock-Paper-Scissors Rush / Direct-Fire Assault Bonus (SV-01 flat close-quarters strike!)
+            if (playerHittingEnemy && _directFireAssaultEligible)
+            {
+                float shotDist = _launchOriginWorld.DistanceTo(impactPos);
+                if (shotDist <= 490.0f)
+                {
+                    bool counterArtillery = tank is EnemyTankAI ai && (ai.Archetype == EnemyArchetype.HeavyTurret || ai.Archetype == EnemyArchetype.ExamBoss);
+                    float rushMult = counterArtillery ? 1.50f : 1.35f;
+                    finalDamage = Mathf.Max(1, Mathf.RoundToInt(finalDamage * rushMult));
+                    calloutTag = counterArtillery ? "★ 貼臉破陣!" : "★ 衝鋒直轟!";
+                }
+            }
+
             string reason = eval.IsPerfectSolutionCrit ? "QED" :
                             eval.IsHighArcDouble ? "HIGH_ARC" :
                             isDirect ? "DIRECT" : "BLAST";
 
-            tank.TakeDamage(eval.FinalDamage, reason, string.IsNullOrEmpty(eval.CalloutTag) ? null : eval.CalloutTag);
+            tank.TakeDamage(finalDamage, reason, string.IsNullOrEmpty(calloutTag) ? null : calloutTag);
             EmitSignal(
                 SignalName.HitResolved,
                 tank,
-                eval.FinalDamage,
+                finalDamage,
                 eval.IsPerfectSolutionCrit,
                 eval.IsHighArcDouble,
-                eval.CalloutTag);
+                calloutTag);
         }
 
         EmitSignal(SignalName.Detonated, impactPos, _blastRadius, directHitTank != null);

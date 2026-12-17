@@ -12,14 +12,18 @@ collision_layer = 2
 collision_mask = 1
 script = ExtResource("1_player_ctrl")
 Config = ExtResource("2_game_config")
-UnitName = "SV-01"
-MaxHp = 100
-MoveSpeed = 140.0
-ElevationMinDeg = 20.0
-ElevationMaxDeg = 70.0
-InitialElevationDeg = 45.0
+UnitName = "SV-01 矮胖虎"
+MaxHp = 115
+MoveSpeed = 165.0
+ElevationMinDeg = -12.0
+ElevationMaxDeg = 52.0
+InitialElevationDeg = 18.0
 InitialFacingDirection = 1
 IsPlayerTeam = true
+VehicleKind = 0
+IsActiveSquadUnit = true
+TurnMoveLimitPx = 300.0
+FuelRegenPerTurnPx = 175.0
 
 [node name="CollisionShape" type="CollisionShape2D" parent="."]
 rotation = 1.5708

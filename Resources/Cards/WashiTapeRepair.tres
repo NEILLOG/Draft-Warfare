@@ -5,9 +5,9 @@
 [resource]
 script = ExtResource("1_card_data")
 CardId = "washi_tape_repair"
-DisplayName = "紙膠帶修補"
-ShortTag = "補地+回血"
-Description = "車底補地形｜恢復14HP"
+DisplayName = "紙膠帶工程捲"
+ShortTag = "鋪橋/掩體"
+Description = "平瞄鋪前方橋｜高瞄築掩體｜回12HP"
 Kind = 1
 ApCost = 1
 BaseDamage = 0
@@ -17,4 +17,5 @@ GravityScale = 1.0
 MaxUsesPerTurn = 0
 SpecialEffect = 6
 IsDefaultWeapon = false
+ShopPrice = 45
 AccentColor = Color(0.113725, 0.356863, 0.619608, 1)

@@ -1,4 +1,4 @@
-[gd_scene load_steps=21 format=3]
+[gd_scene load_steps=22 format=3]
 
 [ext_resource type="Script" path="res://Scripts/Core/BattleManager.cs" id="1_battle_manager"]
 [ext_resource type="Resource" path="res://Resources/GameConfig.tres" id="2_game_config"]
@@ -13,6 +13,7 @@
 [ext_resource type="PackedScene" path="res://Scenes/UI/RewardOverlay.tscn" id="11_reward_overlay"]
 [ext_resource type="PackedScene" path="res://Scenes/UI/MapOverlay.tscn" id="12_map_overlay"]
 [ext_resource type="PackedScene" path="res://Scenes/UI/ShopOverlay.tscn" id="13_shop_overlay"]
+[ext_resource type="PackedScene" path="res://Scenes/UI/PrepOverlay.tscn" id="19_prep_overlay"]
 [ext_resource type="PackedScene" path="res://Scenes/UI/ResultOverlay.tscn" id="14_result_overlay"]
 [ext_resource type="PackedScene" path="res://Scenes/Entities/ExplosionParticles.tscn" id="15_explosion_particles"]
 [ext_resource type="PackedScene" path="res://Scenes/UI/FloatingText.tscn" id="16_floating_text"]
@@ -118,5 +119,7 @@ layer = 30
 [node name="MapOverlay" parent="Overlay_Layer" instance=ExtResource("12_map_overlay")]
 
 [node name="ShopOverlay" parent="Overlay_Layer" instance=ExtResource("13_shop_overlay")]
+
+[node name="PrepOverlay" parent="Overlay_Layer" instance=ExtResource("19_prep_overlay")]
 
 [node name="ResultOverlay" parent="Overlay_Layer" instance=ExtResource("14_result_overlay")]

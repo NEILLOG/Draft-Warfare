@@ -223,14 +223,14 @@ public partial class BattleHud : Control
 
         for (int i = 0; i < _squadButtons.Count; i++)
         {
-            _squadButtons[i].Position = new Vector2(30.0f + i * 116.0f, 62.0f);
-            _squadButtons[i].Size = new Vector2(110.0f, 24.0f);
+            _squadButtons[i].Position = new Vector2(30.0f + i * 136.0f, 62.0f);
+            _squadButtons[i].Size = new Vector2(130.0f, 24.0f);
         }
 
         if (_refuelButton != null && IsInstanceValid(_refuelButton))
         {
-            _refuelButton.Position = new Vector2(268.0f, 62.0f);
-            _refuelButton.Size = new Vector2(102.0f, 24.0f);
+            _refuelButton.Position = new Vector2(306.0f, 62.0f);
+            _refuelButton.Size = new Vector2(106.0f, 24.0f);
         }
     }
 
@@ -432,9 +432,9 @@ public partial class BattleHud : Control
             Color txtCol = unit.IsDead ? pencil : (active ? blue : ink);
             Color bdrCol = unit.IsDead ? pencil : (active ? blue : pencil);
             string tag = unit.VehicleKind == PlayerVehicleKind.HeavyTiger
-                ? (active ? "▶ SV-01" : "SV-01")
-                : (active ? "▶ SV-02" : "SV-02");
-            DrawSketchMiniButton(btn, unit.IsDead ? $"✕ {tag}" : $"{tag} ({unit.CurrentHp})", txtCol, bdrCol, font);
+                ? (active ? "▶ SV-01平射" : "SV-01平射")
+                : (active ? "▶ SV-02高拋" : "SV-02高拋");
+            DrawSketchMiniButton(btn, unit.IsDead ? $"✕ {tag}" : $"{tag} {unit.CurrentHp}", txtCol, bdrCol, font);
         }
 
         if (_refuelButton != null && IsInstanceValid(_refuelButton))
@@ -463,6 +463,14 @@ public partial class BattleHud : Control
             if (_battleManager.CardResolver.NextShotDamageBonusRatio > 0.01f)
             {
                 buffs.Add($"↑ 小隊標定 (+{Mathf.RoundToInt(_battleManager.CardResolver.NextShotDamageBonusRatio * 100.0f)}%)");
+            }
+            if (_battleManager.IsRedPenShrinkActive)
+            {
+                buffs.Add("⚠ 紅筆收圈中 (請往中央推進!)");
+            }
+            else if (_battleManager.TurnNumber == BattleManager.ShrinkStartTurn - 1)
+            {
+                buffs.Add("⚠ 下回合啟動紅筆收圈!");
             }
 
             if (buffs.Count > 0)
@@ -622,10 +630,10 @@ public partial class BattleHud : Control
 
         DrawString(
             font,
-            new Vector2(xRight - 460.0f, y + 6.0f),
-            "[Tab]切車 · [G]加油 · [1]主砲 · [2-5]手牌 · [A/D]移動 · [Space/左鍵]蓄力 · [右鍵/Esc]取消",
+            new Vector2(xRight - 510.0f, y + 6.0f),
+            "[E/Enter]結束回合 · [Tab]切車 · [G]加油 · [1]主砲 · [2-5]手牌 · [A/D]移動 · [Space/左鍵]蓄力 · [右鍵/Esc]取消",
             HorizontalAlignment.Right,
-            460.0f,
+            510.0f,
             11,
             pencil);
     }
@@ -871,8 +879,8 @@ public partial class BattleHud : Control
         Font? font = FontPalette.MainFont;
         if (font != null)
         {
-            DrawString(font, center + new Vector2(-50.0f, 4.0f), "結束回合", HorizontalAlignment.Center, 100.0f, 19, stampCol);
-            DrawString(font, center + new Vector2(-50.0f, 24.0f), shouldPulse ? "AP 歸零!" : "END TURN", HorizontalAlignment.Center, 100.0f, 11, stampCol);
+            DrawString(font, center + new Vector2(-50.0f, 3.0f), "結束回合", HorizontalAlignment.Center, 100.0f, 19, stampCol);
+            DrawString(font, center + new Vector2(-50.0f, 23.0f), shouldPulse ? "[E] AP歸零!" : "[E / Enter]", HorizontalAlignment.Center, 100.0f, 11, stampCol);
         }
     }
 

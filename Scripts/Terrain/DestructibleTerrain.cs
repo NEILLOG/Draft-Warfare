@@ -177,10 +177,11 @@ public partial class DestructibleTerrain : Node2D
                 float dx = x - localPos.X;
                 if (dx * dx + dySq <= rSq)
                 {
-                    int alphaIdx = rowOffset + x * 4 + 3;
-                    if (_rgbaBuffer[alphaIdx] != 0)
+                    int pixOffset = rowOffset + x * 4;
+                    // Indestructible Sculpted Bedrock (MaterialBedrock) is never erased by blasts!
+                    if (_rgbaBuffer[pixOffset + 3] != 0 && _rgbaBuffer[pixOffset + 2] != TerrainGenerator.MaterialBedrock)
                     {
-                        _rgbaBuffer[alphaIdx] = 0;
+                        _rgbaBuffer[pixOffset + 3] = 0;
                         anyChanged = true;
                     }
                 }
@@ -199,17 +200,13 @@ public partial class DestructibleTerrain : Node2D
 
         for (int by = bMinY; by <= bMaxY; by++)
         {
-            float sampleY = (by + 0.5f) * CollisionDownscale;
-            float dy = sampleY - localPos.Y;
-            float dySq = dy * dy;
+            int samplePy = Mathf.Clamp(by * CollisionDownscale + CollisionDownscale / 2, 0, _height - 1);
+            int rowOffset = samplePy * _width * 4;
             for (int bx = bMinX; bx <= bMaxX; bx++)
             {
-                float sampleX = (bx + 0.5f) * CollisionDownscale;
-                float dx = sampleX - localPos.X;
-                if (dx * dx + dySq <= rSq)
-                {
-                    SetCollisionBit(bx, by, false);
-                }
+                int samplePx = Mathf.Clamp(bx * CollisionDownscale + CollisionDownscale / 2, 0, _width - 1);
+                bool stillSolid = _rgbaBuffer[rowOffset + samplePx * 4 + 3] >= 128;
+                SetCollisionBit(bx, by, stillSolid);
             }
         }
 
@@ -298,6 +295,126 @@ public partial class DestructibleTerrain : Node2D
 
         MarkChunksDirtyForBitmapRange(bMinX, bMaxX);
         ScheduleMaskAndCollisionRefresh(checkFloatingIslands: false);
+    }
+
+    /// <summary>
+    /// Washi Tape Assault Bridge (M4): lays a smooth, tank-safe horizontal strip extending FORWARD
+    /// in facingDir across craters or cliff gaps, strictly starting below tank treads so it never clips.
+    /// </summary>
+    public void AddWashiAssaultBridge(Vector2 tankWorldPos, int facingDir, float forwardLengthPx = 210.0f, float thickness = 28.0f)
+    {
+        int dir = facingDir >= 0 ? 1 : -1;
+        Vector2 localTank = ToLocal(tankWorldPos);
+        int alignedTopY = Mathf.CeilToInt((localTank.Y + 17.0f) / CollisionDownscale) * CollisionDownscale;
+        int minY = Mathf.Clamp(alignedTopY, 160, _height - 32);
+        int maxY = Mathf.Clamp(minY + Mathf.CeilToInt(thickness), minY + CollisionDownscale, _height - 22);
+
+        float rearExtent = 42.0f;
+        float xA = localTank.X - dir * rearExtent;
+        float xB = localTank.X + dir * forwardLengthPx;
+        int minX = Mathf.Clamp(Mathf.RoundToInt(Mathf.Min(xA, xB)), 24, _width - 25);
+        int maxX = Mathf.Clamp(Mathf.RoundToInt(Mathf.Max(xA, xB)), 24, _width - 25);
+
+        if (minX >= maxX || minY >= maxY)
+        {
+            return;
+        }
+
+        bool anyChanged = false;
+        for (int x = minX; x <= maxX; x++)
+        {
+            for (int y = minY; y <= maxY; y++)
+            {
+                int idx = (y * _width + x) * 4;
+                if (_rgbaBuffer[idx + 3] == 0)
+                {
+                    _rgbaBuffer[idx] = 255;
+                    _rgbaBuffer[idx + 1] = 255;
+                    _rgbaBuffer[idx + 2] = TerrainGenerator.MaterialWashiTape;
+                    _rgbaBuffer[idx + 3] = 255;
+                    anyChanged = true;
+                }
+            }
+        }
+
+        if (!anyChanged)
+        {
+            return;
+        }
+
+        SyncCollisionRangeFromBuffer(minX, maxX, minY, maxY);
+        MarkChunksDirtyForBitmapRange(
+            Mathf.Clamp(minX / CollisionDownscale, 0, _bitmapWidth - 1),
+            Mathf.Clamp(maxX / CollisionDownscale, 0, _bitmapWidth - 1));
+        ScheduleMaskAndCollisionRefresh(checkFloatingIslands: false);
+    }
+
+    /// <summary>
+    /// Washi Tape Parapet Wall (M4): raises a destructible barricade strictly 48px IN FRONT of the tank
+    /// to block enemy flat-fire shots (Rock-Paper-Scissors fortification counter vs Rush/Direct-Fire).
+    /// </summary>
+    public void AddWashiParapetWall(Vector2 tankWorldPos, int facingDir, float wallHeight = 56.0f, float wallWidth = 28.0f)
+    {
+        int dir = facingDir >= 0 ? 1 : -1;
+        Vector2 localTank = ToLocal(tankWorldPos);
+        float centerX = localTank.X + dir * 56.0f;
+        int minX = Mathf.Clamp(Mathf.RoundToInt(centerX - wallWidth * 0.5f), 28, _width - 29);
+        int maxX = Mathf.Clamp(Mathf.RoundToInt(centerX + wallWidth * 0.5f), 28, _width - 29);
+
+        int baseBottomY = Mathf.Clamp(Mathf.CeilToInt((localTank.Y + 42.0f) / CollisionDownscale) * CollisionDownscale, 180, _height - 24);
+        int topY = Mathf.Clamp(Mathf.FloorToInt((localTank.Y - wallHeight + 16.0f) / CollisionDownscale) * CollisionDownscale, 140, baseBottomY - CollisionDownscale);
+
+        if (minX >= maxX || topY >= baseBottomY)
+        {
+            return;
+        }
+
+        bool anyChanged = false;
+        for (int x = minX; x <= maxX; x++)
+        {
+            for (int y = topY; y <= baseBottomY; y++)
+            {
+                int idx = (y * _width + x) * 4;
+                if (_rgbaBuffer[idx + 3] == 0)
+                {
+                    _rgbaBuffer[idx] = 255;
+                    _rgbaBuffer[idx + 1] = 255;
+                    _rgbaBuffer[idx + 2] = TerrainGenerator.MaterialWashiTape;
+                    _rgbaBuffer[idx + 3] = 255;
+                    anyChanged = true;
+                }
+            }
+        }
+
+        if (!anyChanged)
+        {
+            return;
+        }
+
+        SyncCollisionRangeFromBuffer(minX, maxX, topY, baseBottomY);
+        MarkChunksDirtyForBitmapRange(
+            Mathf.Clamp(minX / CollisionDownscale, 0, _bitmapWidth - 1),
+            Mathf.Clamp(maxX / CollisionDownscale, 0, _bitmapWidth - 1));
+        ScheduleMaskAndCollisionRefresh(checkFloatingIslands: false);
+    }
+
+    private void SyncCollisionRangeFromBuffer(int minX, int maxX, int minY, int maxY)
+    {
+        int bMinX = Mathf.Clamp(minX / CollisionDownscale, 0, _bitmapWidth - 1);
+        int bMaxX = Mathf.Clamp(maxX / CollisionDownscale, 0, _bitmapWidth - 1);
+        int bMinY = Mathf.Clamp(minY / CollisionDownscale, 0, _bitmapHeight - 1);
+        int bMaxY = Mathf.Clamp(maxY / CollisionDownscale, 0, _bitmapHeight - 1);
+
+        for (int by = bMinY; by <= bMaxY; by++)
+        {
+            int py = Mathf.Clamp(by * CollisionDownscale + CollisionDownscale / 2, 0, _height - 1);
+            int row = py * _width * 4;
+            for (int bx = bMinX; bx <= bMaxX; bx++)
+            {
+                int px = Mathf.Clamp(bx * CollisionDownscale + CollisionDownscale / 2, 0, _width - 1);
+                SetCollisionBit(bx, by, _rgbaBuffer[row + px * 4 + 3] >= 128);
+            }
+        }
     }
 
     public bool IsSolidAt(Vector2 worldPosition)
@@ -446,10 +563,19 @@ public partial class DestructibleTerrain : Node2D
 
         for (int by = 0; by < h; by++)
         {
+            int samplePy = Mathf.Clamp(by * CollisionDownscale + CollisionDownscale / 2, 0, _height - 1);
+            int rowOffset = samplePy * _width * 4;
             for (int bx = 0; bx < w; bx++)
             {
-                bool isAnchorEdge = bx <= 8 || bx >= w - 9 || by >= bedrockMinY;
-                if (!isAnchorEdge || !_collisionBitMap.GetBit(bx, by))
+                if (!_collisionBitMap.GetBit(bx, by))
+                {
+                    continue;
+                }
+
+                int samplePx = Mathf.Clamp(bx * CollisionDownscale + CollisionDownscale / 2, 0, _width - 1);
+                bool isBedrockCell = _rgbaBuffer[rowOffset + samplePx * 4 + 2] == TerrainGenerator.MaterialBedrock;
+                bool isAnchorEdge = isBedrockCell || bx <= 8 || bx >= w - 9 || by >= bedrockMinY;
+                if (!isAnchorEdge)
                 {
                     continue;
                 }

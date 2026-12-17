@@ -90,9 +90,19 @@ public partial class BattleManager : Node2D
     private RewardOverlay? _rewardOverlay;
     private MapOverlay? _mapOverlay;
     private ShopOverlay? _shopOverlay;
+    private PrepOverlay? _prepOverlay;
     private ResultOverlay? _resultOverlay;
     private readonly List<EnemyTankAI> _enemies = new();
     private readonly Queue<EnemyTankAI> _enemyActionQueue = new();
+
+    // Anti-Stalemate Escalation (M4): Red-Pen Margin Shrink (Turn 5+) + Midfield Supply Crate (every 3 turns)
+    public const int ShrinkStartTurn = 5;
+    public bool IsRedPenShrinkActive => _redPenShrinkActive;
+    private bool _redPenShrinkActive;
+    private float _safeZoneMinX;
+    private float _safeZoneMaxX = 1920.0f;
+    private bool _hasSupplyCrate;
+    private Vector2 _supplyCrateWorldPos;
 
     // Deferred second shot for DoubleNotes card
     private bool _hasPendingFollowUpShot;
@@ -195,6 +205,13 @@ public partial class BattleManager : Node2D
             _shopOverlay.StationFinished += OnShopOrRestFinished;
         }
 
+        _prepOverlay = GetNodeOrNull<PrepOverlay>("Overlay_Layer/PrepOverlay");
+        if (_prepOverlay != null)
+        {
+            _prepOverlay.Config = Config;
+            _prepOverlay.PrepConfirmed += OnPrepConfirmed;
+        }
+
         _resultOverlay = GetNodeOrNull<ResultOverlay>("Overlay_Layer/ResultOverlay");
         if (_resultOverlay != null)
         {
@@ -213,16 +230,42 @@ public partial class BattleManager : Node2D
 
     public void StartNewRun()
     {
-        int sv01Max = Config?.PlayerMaxHp ?? 100;
-        int sv02Max = _scoutTank?.MaxHp ?? 75;
-        Run.StartNewRun(sv01Max, sv02Max);
-
         _rewardOverlay?.HideOverlay();
         _mapOverlay?.HideOverlay();
         _shopOverlay?.HideOverlay();
+        _prepOverlay?.HideOverlay();
         _resultOverlay?.HideOverlay();
 
-        // Jump straight into Station 1 (Column 0) for instant playability; branch map opens right after Station 1!
+        // Open Pre-Run Deck Preparation screen (M4) so player can tune starting cards before Station 1!
+        if (_prepOverlay != null && Run.CollectibleCardPool.Count > 0)
+        {
+            Phase = BattlePhase.MapOrShop;
+            foreach (PlayerTankController unit in _squad)
+            {
+                unit.ControlsEnabled = false;
+                unit.CancelCharge();
+            }
+            _trajectoryPreview.ClearPreview();
+            _audioManager?.SetTreadMoving(false);
+            EmitTurnStateChanged();
+            _prepOverlay.OpenPrep(Run.CollectibleCardPool);
+            return;
+        }
+
+        LaunchRunWithStarterDeck(null);
+    }
+
+    private void OnPrepConfirmed(List<CardData> chosenStarterDeck)
+    {
+        LaunchRunWithStarterDeck(chosenStarterDeck);
+    }
+
+    private void LaunchRunWithStarterDeck(IReadOnlyList<CardData>? chosenStarterDeck)
+    {
+        int sv01Max = Config?.PlayerMaxHp ?? 115;
+        int sv02Max = _scoutTank?.MaxHp ?? 75;
+        Run.StartNewRun(sv01Max, sv02Max, chosenStarterDeck);
+
         List<MapNodeInfo> col0 = Run.GetNodesInColumn(0);
         if (col0.Count > 0)
         {
@@ -433,6 +476,16 @@ public partial class BattleManager : Node2D
                 return;
             }
 
+            // Keyboard End-Turn Hotkey (E or Enter) for seamless keyboard-only play (M4)
+            if ((keyEvent.PhysicalKeycode == Key.E || keyEvent.PhysicalKeycode == Key.Enter || keyEvent.PhysicalKeycode == Key.KpEnter)
+                && Phase == BattlePhase.PlayerTurn
+                && !PlayerTank.IsCharging)
+            {
+                EndPlayerTurn();
+                GetViewport().SetInputAsHandled();
+                return;
+            }
+
             int slotIdx = keyEvent.PhysicalKeycode switch
             {
                 Key.Key1 => 0,
@@ -528,6 +581,40 @@ public partial class BattleManager : Node2D
             }
         }
 
+        if (Phase == BattlePhase.PlayerTurn && _hasSupplyCrate)
+        {
+            // Keep crate grounded if soil below was blasted, and let advancing squad units pick it up!
+            float surfY = _terrain.GetSurfaceY(_supplyCrateWorldPos.X, Mathf.Max(0.0f, _supplyCrateWorldPos.Y - 30.0f));
+            if (surfY < (Config?.KillFloorY ?? 1140.0f))
+            {
+                _supplyCrateWorldPos.Y = surfY - 12.0f;
+            }
+            else
+            {
+                _hasSupplyCrate = false;
+            }
+
+            if (_hasSupplyCrate)
+            {
+                foreach (PlayerTankController unit in _squad)
+                {
+                    if (!unit.IsDead && unit.GlobalPosition.DistanceTo(_supplyCrateWorldPos) <= 58.0f)
+                    {
+                        _hasSupplyCrate = false;
+                        int healed = unit.Heal(20);
+                        unit.AddEmergencyFuel(125.0f);
+                        CurrentAp++;
+                        _audioManager?.PlayPaperStamp(isHeavyStamp: true);
+                        SpawnFloatingText(unit.GlobalPosition + new Vector2(0.0f, -58.0f), "★ 搶得中央補給!", FloatingTextStyle.PerfectHighArc, $"+1AP / +{healed}HP / +2.5格油");
+                        SyncBattlefieldZoneOverlay();
+                        SyncPlayerControlsAndNotify();
+                        PublishNotice($"{unit.UnitName} 搶下中央空投補給箱（+1 AP、+20 HP、+2.5 格油量）！");
+                        break;
+                    }
+                }
+            }
+        }
+
         if (Phase == BattlePhase.ProjectileInFlight)
         {
             if (_activeProjectiles > 0 || _hasPendingFollowUpShot || _pendingDrillBlasts.Count > 0 || _terrain.HasActiveFallingChunks)
@@ -563,10 +650,11 @@ public partial class BattleManager : Node2D
         if (Phase == BattlePhase.PlayerTurn && !active.IsDead && active.CanFireNow)
         {
             CardData? loaded = CardResolver.LoadedAmmoCard;
-            float windScale = CardResolver.IgnoreWindNextShot ? 0.0f : (loaded?.WindScale ?? 1.0f);
+            float vehicleWindScale = active.EvaluateVehicleWindScale(active.ElevationDeg);
+            float windScale = CardResolver.IgnoreWindNextShot ? 0.0f : (loaded?.WindScale ?? 1.0f) * vehicleWindScale;
             float gravityScale = loaded?.GravityScale ?? 1.0f;
 
-            float previewSpeed = Config.EvaluateLaunchSpeed(active.PreviewChargeRatio);
+            float previewSpeed = active.EvaluateEffectiveLaunchSpeed(active.PreviewChargeRatio, active.ElevationDeg);
             Vector2 previewVel = BallisticMath.ComputeLaunchVelocity(
                 active.ElevationDeg,
                 active.FacingDirection,
@@ -579,7 +667,9 @@ public partial class BattleManager : Node2D
                 CurrentWind,
                 windScale,
                 gravityScale,
-                _terrain.IsSolidAt);
+                _terrain.IsSolidAt,
+                customDefaultSteps: active.IdlePreviewSteps,
+                showHighArcSketchZone: active.IsHighArcAngle(active.ElevationDeg));
         }
         else
         {
@@ -693,6 +783,13 @@ public partial class BattleManager : Node2D
         _enemies.Clear();
 
         _terrain.ResetTerrain(Run.GetCurrentTerrainVariant());
+
+        // Reset anti-stalemate Red-Pen Shrink & Midfield Supply Crate for fresh encounter
+        _redPenShrinkActive = false;
+        _safeZoneMinX = 0.0f;
+        _safeZoneMaxX = Config?.TerrainWidth ?? 1920.0f;
+        _hasSupplyCrate = false;
+        SyncBattlefieldZoneOverlay();
 
         // Restore squad HP, fuel, relic modifiers, and positions
         ApplyRelicModifiersToSquad();
@@ -828,10 +925,7 @@ public partial class BattleManager : Node2D
 
         foreach (PlayerTankController unit in _squad)
         {
-            unit.EffectiveHighArcThresholdDeg = Mathf.Clamp(
-                baseHighArc + unit.HighArcBonusOffsetDeg,
-                unit.ElevationMinDeg + 5.0f,
-                unit.ElevationMaxDeg);
+            unit.EffectiveHighArcThresholdDeg = Mathf.Max(35.0f, baseHighArc + unit.HighArcBonusOffsetDeg);
             float baseFuel = unit.VehicleKind == PlayerVehicleKind.ScoutMortar ? 350.0f : Config.PlayerTurnMoveLimitPx;
             unit.TurnMoveLimitPx = baseFuel + bonusMove;
             unit.MaxStepUpPx = effStepUp;
@@ -868,8 +962,71 @@ public partial class BattleManager : Node2D
         }
 
         EnsureLivingSquadUnitSelected();
+        AdvanceAntiStalemateMechanics();
+        if (CheckWinLose())
+        {
+            return;
+        }
         SyncPlayerControlsAndNotify();
         PublishNotice($"{Run.GetCurrentStageTitle()} · 第 {TurnNumber} 回合（{CurrentAp} AP，風速 {FormatWindText(CurrentWind)}）");
+    }
+
+    private void AdvanceAntiStalemateMechanics()
+    {
+        float arenaW = Config?.TerrainWidth ?? 1920.0f;
+
+        // 1. Midfield Supply Crate drops every 3 turns (Turn 3, 6, 9...) to reward advancing forward!
+        if (TurnNumber % 3 == 0 && !_hasSupplyCrate)
+        {
+            float crateX = (float)GD.RandRange(820.0, 1100.0);
+            float crateY = _terrain.GetSurfaceY(crateX) - 12.0f;
+            if (crateY < (Config?.KillFloorY ?? 1140.0f) - 40.0f)
+            {
+                _hasSupplyCrate = true;
+                _supplyCrateWorldPos = new Vector2(crateX, crateY);
+                SpawnFloatingText(_supplyCrateWorldPos + new Vector2(0.0f, -40.0f), "★ 中央空投補給!", FloatingTextStyle.HighArc);
+            }
+        }
+
+        // 2. Red-Pen Margin Shrink begins on Turn 5 to eliminate endless corner stalemates!
+        if (TurnNumber >= ShrinkStartTurn)
+        {
+            _redPenShrinkActive = true;
+            float margin = Mathf.Min(680.0f, 160.0f + (TurnNumber - ShrinkStartTurn) * 125.0f);
+            _safeZoneMinX = margin;
+            _safeZoneMaxX = Mathf.Max(arenaW * 0.5f + 220.0f, arenaW - margin);
+
+            // Apply -15 HP Red-Pen Deduction to ANY tank (player or enemy) still camping outside safe margin!
+            foreach (PlayerTankController unit in _squad)
+            {
+                if (!unit.IsDead && (unit.GlobalPosition.X < _safeZoneMinX || unit.GlobalPosition.X > _safeZoneMaxX))
+                {
+                    unit.TakeDamage(15, "SHRINK", "紅筆越界 -15!");
+                    SpawnFloatingText(unit.GlobalPosition + new Vector2(0.0f, -54.0f), "-15", FloatingTextStyle.FallDamage, "紅筆收圈扣分!");
+                }
+            }
+
+            foreach (EnemyTankAI enemy in _enemies)
+            {
+                if (!enemy.IsDead && (enemy.GlobalPosition.X < _safeZoneMinX || enemy.GlobalPosition.X > _safeZoneMaxX))
+                {
+                    enemy.TakeDamage(15, "SHRINK", "紅筆越界 -15!");
+                    SpawnFloatingText(enemy.GlobalPosition + new Vector2(0.0f, -54.0f), "-15", FloatingTextStyle.FallDamage, "紅筆收圈扣分!");
+                }
+            }
+        }
+
+        SyncBattlefieldZoneOverlay();
+    }
+
+    private void SyncBattlefieldZoneOverlay()
+    {
+        _trajectoryPreview.UpdateBattlefieldZoneOverlay(
+            _redPenShrinkActive,
+            _safeZoneMinX,
+            _safeZoneMaxX,
+            _hasSupplyCrate,
+            _supplyCrateWorldPos);
     }
 
     private void HandleImmediateCommandEffect(CardSpecialEffect effect, CardData? card)
@@ -883,16 +1040,28 @@ public partial class BattleManager : Node2D
                 break;
 
             case CardSpecialEffect.WashiTapeRepair:
-                float halfWidth = card != null && card.BlastRadius > 0.0f ? card.BlastRadius * 1.35f : 62.0f;
-                Vector2 supportTop = active.GlobalPosition + new Vector2(0.0f, 17.0f);
-                _terrain.AddFlatSupportPlatform(supportTop, halfWidth, thickness: 42.0f);
-                int healed = active.Heal(card?.IsUpgraded == true ? 20 : 14);
+                bool buildParapet = active.ElevationDeg >= 52.0f;
+                int healed = active.Heal(card?.IsUpgraded == true ? 18 : 12);
+                if (buildParapet)
+                {
+                    _terrain.AddWashiParapetWall(active.GlobalPosition, active.FacingDirection, wallHeight: card?.IsUpgraded == true ? 66.0f : 56.0f);
+                    SpawnFloatingText(
+                        active.GlobalPosition + new Vector2(active.FacingDirection * 48.0f, -56.0f),
+                        healed > 0 ? $"築前掩體 +{healed}HP" : "築起前方掩體!",
+                        FloatingTextStyle.HighArc,
+                        "紙膠帶掩體牆!");
+                }
+                else
+                {
+                    float bridgeLen = card?.IsUpgraded == true ? 250.0f : 210.0f;
+                    _terrain.AddWashiAssaultBridge(active.GlobalPosition, active.FacingDirection, forwardLengthPx: bridgeLen);
+                    SpawnFloatingText(
+                        active.GlobalPosition + new Vector2(active.FacingDirection * 56.0f, -52.0f),
+                        healed > 0 ? $"前方鋪橋 +{healed}HP" : "已鋪設衝鋒橋!",
+                        FloatingTextStyle.HighArc,
+                        "紙膠帶衝鋒橋!");
+                }
                 _audioManager?.PlayPaperStamp(isHeavyStamp: true);
-                SpawnFloatingText(
-                    active.GlobalPosition + new Vector2(0.0f, -52.0f),
-                    healed > 0 ? $"+{healed} HP" : "地形已修補",
-                    FloatingTextStyle.NormalDamage,
-                    "紙膠帶修補!");
                 break;
 
             case CardSpecialEffect.PaperShield:
@@ -998,12 +1167,16 @@ public partial class BattleManager : Node2D
         float totalMult = damageMultiplier * (1.0f + ctx.DamageBonusRatio);
         int effectiveDamage = Mathf.Max(1, Mathf.RoundToInt(card.BaseDamage * totalMult));
         float effectiveRadius = Relics.GetEffectiveBlastRadius(card.BlastRadius);
-        float windScale = ctx.IgnoreWind ? 0.0f : card.WindScale;
+        float vehicleWindScale = shooter.EvaluateVehicleWindScale(elevationDeg);
+        float windScale = ctx.IgnoreWind ? 0.0f : card.WindScale * vehicleWindScale;
         float? highArcDeg = shooter.EffectiveHighArcThresholdDeg;
         float? critMult = Config != null ? Relics.GetEffectiveCritMultiplier(Config) : null;
 
         int splitCount = card.SpecialEffect == CardSpecialEffect.ClusterSplitFive ? 5 :
                          card.SpecialEffect == CardSpecialEffect.SplitAtApex ? 3 : 0;
+
+        bool directAssault = shooter.IsDirectFireAngle(elevationDeg);
+        float highArcSplash = shooter.IsHighArcAngle(elevationDeg) ? 14.0f : 0.0f;
 
         SpawnProjectile(
             muzzlePos,
@@ -1022,7 +1195,9 @@ public partial class BattleManager : Node2D
             verticalDrill: card.SpecialEffect == CardSpecialEffect.VerticalDrill,
             highArcThresholdOverrideDeg: highArcDeg,
             critMultiplierOverride: critMult,
-            startAlreadyPassedApex: false);
+            startAlreadyPassedApex: false,
+            directFireAssaultEligible: directAssault,
+            highArcSplashBonusPx: highArcSplash);
     }
 
     private void OnEnemyShotFired(
@@ -1103,7 +1278,9 @@ public partial class BattleManager : Node2D
         bool verticalDrill = false,
         float? highArcThresholdOverrideDeg = null,
         float? critMultiplierOverride = null,
-        bool startAlreadyPassedApex = false)
+        bool startAlreadyPassedApex = false,
+        bool directFireAssaultEligible = false,
+        float highArcSplashBonusPx = 0.0f)
     {
         if (ProjectileScene == null)
         {
@@ -1245,6 +1422,14 @@ public partial class BattleManager : Node2D
                 _cameraRig?.AddZoomPunch(0.024f);
                 PublishNotice($"漂亮! 高拋紅筆彈雙倍命中 {target.UnitName}（-{dmg} HP）！");
             }
+            else if (!string.IsNullOrEmpty(callout) && callout.StartsWith("★"))
+            {
+                SpawnFloatingText(popupPos, $"-{dmg}", FloatingTextStyle.HighArc, callout);
+                _cameraRig?.TriggerHitstop(0.04f);
+                _cameraRig?.AddShake(14.0f, 0.26f);
+                _cameraRig?.AddZoomPunch(0.022f);
+                PublishNotice($"{callout} 近距離平射命中 {target.UnitName}（-{dmg} HP）！");
+            }
             else
             {
                 SpawnFloatingText(popupPos, $"-{dmg}", FloatingTextStyle.NormalDamage);
@@ -1283,7 +1468,9 @@ public partial class BattleManager : Node2D
             verticalDrill,
             highArcThresholdOverrideDeg,
             critMultiplierOverride,
-            startAlreadyPassedApex);
+            startAlreadyPassedApex,
+            directFireAssaultEligible,
+            highArcSplashBonusPx);
     }
 
     private void OnProjectileAndFallSettled()

@@ -213,8 +213,18 @@ public partial class EnemyTankAI : TankBase
         _moveRemainingPx = (float)GD.RandRange(MinRepositionDistancePx, MaxRepositionDistancePx);
         _moveElapsedSec = 0.0f;
 
-        // Pick random left/right direction, flipping if that side is near a ledge/border
-        int preferredDir = GD.Randf() < 0.5f ? -1 : 1;
+        // LightRover is a Rush/Direct-Fire flanker: advances toward target if far (> 380px)
+        int preferredDir;
+        if (Archetype == EnemyArchetype.LightRover && _target != null && Mathf.Abs(_target.GlobalPosition.X - GlobalPosition.X) > 380.0f)
+        {
+            preferredDir = _target.GlobalPosition.X >= GlobalPosition.X ? 1 : -1;
+            _moveRemainingPx *= 1.35f;
+        }
+        else
+        {
+            preferredDir = GD.Randf() < 0.5f ? -1 : 1;
+        }
+
         if (!IsDirectionSafe(preferredDir) && IsDirectionSafe(-preferredDir))
         {
             preferredDir = -preferredDir;
@@ -261,8 +271,14 @@ public partial class EnemyTankAI : TankBase
             _terrain,
             Config);
 
-        // Apply ±10% power error so enemy is threatening but not a perfect laser aimbot
-        float errorMultiplier = (float)GD.RandRange(1.0 - SpeedErrorFraction, 1.0 + SpeedErrorFraction);
+        // HeavyTurret suffers a close-range blind-spot penalty when rushed within 340px (Rush counters High-Arc!)
+        float targetDist = GlobalPosition.DistanceTo(_target.GlobalPosition);
+        float effError = Archetype == EnemyArchetype.HeavyTurret && targetDist < 340.0f
+            ? SpeedErrorFraction * 1.75f
+            : SpeedErrorFraction;
+
+        // Apply power error so enemy is threatening but not a perfect laser aimbot
+        float errorMultiplier = (float)GD.RandRange(1.0 - effError, 1.0 + effError);
         _plannedLaunchSpeed = Mathf.Clamp(solvedSpeed * errorMultiplier, Config.MinLaunchSpeed, Config.MaxLaunchSpeed);
         _aimStartDeg = ElevationDeg;
         _aimTargetDeg = Mathf.Clamp(solvedAngle, ElevationMinDeg, ElevationMaxDeg);
@@ -317,7 +333,12 @@ public partial class EnemyTankAI : TankBase
         DestructibleTerrain terrain,
         GameConfig config)
     {
-        float[] candidateAngles = { 32.0f, 40.0f, 48.0f, 56.0f, 64.0f, 70.0f };
+        float[] candidateAngles = Archetype switch
+        {
+            EnemyArchetype.LightRover => new[] { 8.0f, 16.0f, 24.0f, 34.0f, 46.0f, 56.0f },
+            EnemyArchetype.HeavyTurret => new[] { 44.0f, 52.0f, 60.0f, 68.0f, 74.0f },
+            _ => new[] { 32.0f, 42.0f, 52.0f, 62.0f, 70.0f }
+        };
         float bestScore = float.MaxValue;
         float bestAngle = 48.0f;
         float bestSpeed = 750.0f;

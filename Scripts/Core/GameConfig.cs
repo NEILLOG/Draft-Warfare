@@ -10,7 +10,7 @@ public partial class GameConfig : Resource
     [Export] public float WindMin { get; set; } = -5.0f;
     [Export] public float WindMax { get; set; } = 5.0f;
     [Export] public float WindStep { get; set; } = 0.5f;
-    [Export] public float WindAccelFactor { get; set; } = 58.0f;
+    [Export] public float WindAccelFactor { get; set; } = 46.0f;
 
     [ExportGroup("Launch & Charging (Plan A)")]
     [Export] public float MinLaunchSpeed { get; set; } = 200.0f;
@@ -25,12 +25,12 @@ public partial class GameConfig : Resource
     [Export] public float GhostStepDelta { get; set; } = 0.05f;
 
     [ExportGroup("Tank Movement & Aiming")]
-    [Export] public int PlayerMaxHp { get; set; } = 100;
-    [Export] public float PlayerMoveSpeed { get; set; } = 140.0f;
-    [Export] public float PlayerTurnMoveLimitPx { get; set; } = 250.0f;
+    [Export] public int PlayerMaxHp { get; set; } = 115;
+    [Export] public float PlayerMoveSpeed { get; set; } = 165.0f;
+    [Export] public float PlayerTurnMoveLimitPx { get; set; } = 300.0f;
     [Export] public float GridCellSizePx { get; set; } = 50.0f;
-    [Export] public float PlayerElevationMinDeg { get; set; } = 20.0f;
-    [Export] public float PlayerElevationMaxDeg { get; set; } = 70.0f;
+    [Export] public float PlayerElevationMinDeg { get; set; } = -12.0f;
+    [Export] public float PlayerElevationMaxDeg { get; set; } = 52.0f;
     [Export] public float AimKeyboardSpeedDegPerSec { get; set; } = 50.0f;
 
     [ExportGroup("Combat & Fall Damage")]

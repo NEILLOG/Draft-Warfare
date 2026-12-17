@@ -144,7 +144,7 @@ public sealed class RunManager
         }
     }
 
-    public void StartNewRun(int sv01MaxHp = 100, int sv02MaxHp = 75)
+    public void StartNewRun(int sv01MaxHp = 115, int sv02MaxHp = 75, IReadOnlyList<CardData>? customStarterDeck = null)
     {
         if (PermanentMainCannon == null || _collectibleCardPool.Count == 0)
         {
@@ -164,14 +164,23 @@ public sealed class RunManager
         Relics.Clear();
         BuildBranchingMap();
 
-        // Starter 8-card squad deck spanning core PoC + Alpha + Beta cards
-        var starterDeck = new List<CardData>();
-        AddStarterById(starterDeck, "whiteout_bomb", 2);
-        AddStarterById(starterDeck, "protractor", 1);
-        AddStarterById(starterDeck, "high_arc_red_pen", 2);
-        AddStarterById(starterDeck, "wind_needle", 1);
-        AddStarterById(starterDeck, "washi_tape_repair", 1);
-        AddStarterById(starterDeck, "paper_shield", 1);
+        List<CardData> starterDeck;
+        if (customStarterDeck != null && customStarterDeck.Count > 0)
+        {
+            starterDeck = new List<CardData>(customStarterDeck);
+        }
+        else
+        {
+            // Default balanced 8-card squad deck
+            starterDeck = new List<CardData>();
+            AddStarterById(starterDeck, "whiteout_bomb", 1);
+            AddStarterById(starterDeck, "protractor", 1);
+            AddStarterById(starterDeck, "high_arc_red_pen", 1);
+            AddStarterById(starterDeck, "armor_piercer", 1);
+            AddStarterById(starterDeck, "washi_tape_repair", 2);
+            AddStarterById(starterDeck, "paper_shield", 1);
+            AddStarterById(starterDeck, "squad_relay", 1);
+        }
 
         if (PermanentMainCannon != null)
         {
