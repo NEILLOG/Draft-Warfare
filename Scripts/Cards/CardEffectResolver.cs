@@ -220,6 +220,11 @@ public sealed class CardEffectResolver
                     feedback = $"已啟動《{card.DisplayName}》：抽 {drawCnt} 張牌，下發傷害 +{Mathf.RoundToInt(NextShotDamageBonusRatio * 100.0f)}%！";
                     break;
 
+                case CardSpecialEffect.SmokeScreen:
+                    int smokeRounds = card.IsUpgraded ? 3 : 2;
+                    feedback = $"已施放《{card.DisplayName}》：我方小隊進入 {smokeRounds} 回合墨霧掩護，敵方命中率大幅下降！";
+                    break;
+
                 default:
                     feedback = $"已使用《{card.DisplayName}》";
                     break;

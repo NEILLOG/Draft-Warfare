@@ -86,6 +86,40 @@ public sealed class RunManager
     public IReadOnlyList<CardData> CollectibleCardPool => _collectibleCardPool;
     public IReadOnlyList<RelicData> RelicPool => _relicPool;
 
+    /// <summary>
+    /// Curated 9-card Starter Prep Pool shown before Station 1 so players aren't overwhelmed
+    /// and advanced/rare cards stay exciting as post-battle rewards & shop discoveries.
+    /// </summary>
+    public List<CardData> GetStarterPrepCardPool()
+    {
+        string[] starterIds =
+        {
+            "whiteout_bomb",
+            "protractor",
+            "high_arc_red_pen",
+            "wind_needle",
+            "armor_piercer",
+            "washi_tape_repair",
+            "paper_shield",
+            "ink_smoke_screen",
+            "draft_redraw"
+        };
+
+        var list = new List<CardData>();
+        foreach (string id in starterIds)
+        {
+            foreach (CardData c in _collectibleCardPool)
+            {
+                if (c.CardId == id)
+                {
+                    list.Add(c);
+                    break;
+                }
+            }
+        }
+        return list;
+    }
+
     private readonly List<CardData> _collectibleCardPool = new();
     private readonly List<RelicData> _relicPool = new();
     private readonly List<MapNodeInfo> _mapNodes = new();
@@ -112,7 +146,8 @@ public sealed class RunManager
             "res://Resources/Cards/PaperShield.tres",
             "res://Resources/Cards/OverchargeInk.tres",
             "res://Resources/Cards/SquadRelay.tres",
-            "res://Resources/Cards/GravityAnchor.tres"
+            "res://Resources/Cards/GravityAnchor.tres",
+            "res://Resources/Cards/InkSmokeScreen.tres"
         };
 
         foreach (string path in cardPaths)

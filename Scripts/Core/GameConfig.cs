@@ -10,7 +10,7 @@ public partial class GameConfig : Resource
     [Export] public float WindMin { get; set; } = -5.0f;
     [Export] public float WindMax { get; set; } = 5.0f;
     [Export] public float WindStep { get; set; } = 0.5f;
-    [Export] public float WindAccelFactor { get; set; } = 46.0f;
+    [Export] public float WindAccelFactor { get; set; } = 58.0f;
 
     [ExportGroup("Launch & Charging (Plan A)")]
     [Export] public float MinLaunchSpeed { get; set; } = 200.0f;

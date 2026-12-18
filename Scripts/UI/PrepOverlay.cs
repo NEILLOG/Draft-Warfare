@@ -7,10 +7,9 @@ using Godot;
 namespace DraftWarfare.UI;
 
 /// <summary>
-/// Pre-Run Deck & Squad Preparation Overlay (M4):
-/// Lets players customize their starting 6~10 card deck (or choose 1-click archetype presets)
-/// and review the SV-01 Flat-Fire Rusher vs SV-02 High-Arc Mortar squad roles before Station 1.
-/// Strictly uses translucent draft-paper styling (zero opaque black boxes).
+/// Curated Pre-Run Deck Preparation Overlay:
+/// Presents a compact 9-card starter pool (pick 5~7 cards) so new runs feel focused while
+/// keeping advanced/rare cards exciting to unlock via post-battle rewards and Red-Pen Shops.
 /// </summary>
 public partial class PrepOverlay : Control
 {
@@ -18,8 +17,8 @@ public partial class PrepOverlay : Control
 
     [Export] public GameConfig? Config { get; set; }
 
-    private const int MinDeckSize = 6;
-    private const int MaxDeckSize = 10;
+    private const int MinDeckSize = 5;
+    private const int MaxDeckSize = 7;
 
     private readonly List<CardData> _catalog = new();
     private readonly HashSet<int> _selectedIndices = new();
@@ -27,14 +26,13 @@ public partial class PrepOverlay : Control
     private readonly List<Button> _cardButtons = new();
     private readonly List<Button> _presetButtons = new();
     private Button _deployButton = null!;
-    private string _statusNotice = "點選下方草稿卡自由編組起始牌庫（6～10 張），或一鍵套用流派預設後出擊！";
+    private string _statusNotice = "從基礎整備池挑選 5～7 張起始牌出擊（進階稀有卡將於戰後獎勵與紅筆商店解鎖！）";
 
     private static readonly string[] PresetLabels =
     {
-        "預設均衡 (8張)",
-        "平射衝鋒組 (8張)",
-        "高拋迫擊組 (8張)",
-        "地形破壞組 (8張)"
+        "預設均衡 (6張)",
+        "平射衝鋒組 (6張)",
+        "高拋迫擊組 (6張)"
     };
 
     public override void _Ready()
@@ -56,10 +54,10 @@ public partial class PrepOverlay : Control
         }
     }
 
-    public void OpenPrep(IReadOnlyList<CardData> collectiblePool)
+    public void OpenPrep(IReadOnlyList<CardData> starterPool)
     {
         _catalog.Clear();
-        foreach (CardData c in collectiblePool)
+        foreach (CardData c in starterPool)
         {
             _catalog.Add(c);
         }
@@ -161,10 +159,9 @@ public partial class PrepOverlay : Control
         _selectedIndices.Clear();
         string[] targetIds = presetIndex switch
         {
-            1 => new[] { "armor_piercer", "washi_tape_repair", "paper_shield", "overcharge_ink", "squad_relay", "double_notes", "draft_redraw", "whiteout_bomb" },
-            2 => new[] { "protractor", "high_arc_red_pen", "wind_needle", "set_square_split", "cluster_ink", "double_notes", "squad_relay", "draft_redraw" },
-            3 => new[] { "whiteout_bomb", "heavy_eraser", "gravity_anchor", "set_square_split", "washi_tape_repair", "double_notes", "overcharge_ink", "draft_redraw" },
-            _ => new[] { "whiteout_bomb", "protractor", "high_arc_red_pen", "armor_piercer", "washi_tape_repair", "paper_shield", "squad_relay", "double_notes" }
+            1 => new[] { "armor_piercer", "washi_tape_repair", "paper_shield", "ink_smoke_screen", "whiteout_bomb", "draft_redraw" },
+            2 => new[] { "protractor", "high_arc_red_pen", "wind_needle", "ink_smoke_screen", "whiteout_bomb", "draft_redraw" },
+            _ => new[] { "whiteout_bomb", "protractor", "high_arc_red_pen", "armor_piercer", "washi_tape_repair", "ink_smoke_screen" }
         };
 
         for (int i = 0; i < _catalog.Count; i++)
@@ -179,13 +176,12 @@ public partial class PrepOverlay : Control
             }
         }
 
-        // Fill up to MinDeckSize if catalog changed
         for (int i = 0; i < _catalog.Count && _selectedIndices.Count < MinDeckSize; i++)
         {
             _selectedIndices.Add(i);
         }
 
-        _statusNotice = $"已套用【{PresetLabels[Mathf.Clamp(presetIndex, 0, PresetLabels.Length - 1)]}】— 可再點擊任意卡片微調！";
+        _statusNotice = $"已套用【{PresetLabels[Mathf.Clamp(presetIndex, 0, PresetLabels.Length - 1)]}】— 進階稀有卡可於過關與紅筆商店取得！";
         QueueRedraw();
     }
 
@@ -209,27 +205,26 @@ public partial class PrepOverlay : Control
         Vector2 view = Size.X >= 320.0f ? Size : new Vector2(1920.0f, 1080.0f);
         Vector2 center = view * 0.5f;
 
-        // Preset buttons row
-        const float pW = 160.0f;
-        const float pH = 32.0f;
-        const float pGap = 14.0f;
-        float presetStartX = center.X - (4 * pW + 3 * pGap) * 0.5f;
-        float presetY = center.Y - 226.0f;
+        const float pW = 178.0f;
+        const float pH = 34.0f;
+        const float pGap = 18.0f;
+        float presetStartX = center.X - (PresetLabels.Length * pW + (PresetLabels.Length - 1) * pGap) * 0.5f;
+        float presetY = center.Y - 224.0f;
         for (int i = 0; i < _presetButtons.Count; i++)
         {
             _presetButtons[i].Position = new Vector2(presetStartX + i * (pW + pGap), presetY);
             _presetButtons[i].Size = new Vector2(pW, pH);
         }
 
-        // 5x3 Card grid
-        const int cols = 5;
-        const float cardW = 248.0f;
+        // Clean 3x3 Starter Pool grid
+        const int cols = 3;
+        const float cardW = 300.0f;
         const float cardH = 114.0f;
-        const float gapX = 16.0f;
-        const float gapY = 14.0f;
+        const float gapX = 22.0f;
+        const float gapY = 16.0f;
         float gridW = cols * cardW + (cols - 1) * gapX;
         float startX = center.X - gridW * 0.5f;
-        float startY = center.Y - 174.0f;
+        float startY = center.Y - 170.0f;
 
         for (int i = 0; i < _cardButtons.Count; i++)
         {
@@ -239,7 +234,6 @@ public partial class PrepOverlay : Control
             _cardButtons[i].Size = new Vector2(cardW, cardH);
         }
 
-        // Bottom Deploy button
         _deployButton.Position = new Vector2(center.X - 200.0f, center.Y + 236.0f);
         _deployButton.Size = new Vector2(400.0f, 62.0f);
     }
@@ -263,23 +257,21 @@ public partial class PrepOverlay : Control
 
         DrawRect(new Rect2(Vector2.Zero, view), new Color(paper.R, paper.G, paper.B, 0.90f), true);
 
-        var frame = new Rect2(center.X - 680.0f, center.Y - 350.0f, 1360.0f, 680.0f);
+        var frame = new Rect2(center.X - 520.0f, center.Y - 348.0f, 1040.0f, 676.0f);
         DrawRect(frame, new Color(0.992f, 0.980f, 0.952f, 0.97f), true);
         DrawRect(frame, blue, false, 3.0f);
         DrawRect(frame.Grow(-8.0f), new Color(blue.R, blue.G, blue.B, 0.34f), false, 1.2f);
 
         if (font != null)
         {
-            DrawString(font, new Vector2(frame.Position.X + 32.0f, frame.Position.Y + 46.0f), "出擊前整備 — 編組小隊起始牌庫", HorizontalAlignment.Left, -1.0f, 30, blue);
+            DrawString(font, new Vector2(frame.Position.X + 32.0f, frame.Position.Y + 46.0f), "出擊前整備 — 編組起始牌組", HorizontalAlignment.Left, -1.0f, 30, blue);
             DrawString(font, new Vector2(frame.End.X - 310.0f, frame.Position.Y + 46.0f), $"已選卡牌：{_selectedIndices.Count} / {MaxDeckSize}（最少 {MinDeckSize} 張）", HorizontalAlignment.Right, 278.0f, 18, red);
 
-            // Squad tactical triangle briefing strip
-            const string squadBrief = "SV-01 矮胖虎 [-12°~52° 平射衝鋒 · 近距+35%破甲]   ＋   SV-02 迫擊車 [28°~84° 高拋抗風 · 預計落區提示]   ｜   三角克制：平射衝鋒 ▸ 高拋盲區 ▸ 紙膠帶掩體";
+            const string squadBrief = "SV-01 矮胖虎 [-12°~52° 平射衝鋒]  ＋  SV-02 迫擊車 [28°~84° 高拋迫擊]  ｜  支援新卡《墨霧煙幕彈》已納入基礎整備池";
             DrawString(font, new Vector2(frame.Position.X + 32.0f, frame.Position.Y + 78.0f), squadBrief, HorizontalAlignment.Left, frame.Size.X - 64.0f, 13, ink);
             DrawString(font, new Vector2(frame.Position.X + 32.0f, frame.Position.Y + 102.0f), _statusNotice, HorizontalAlignment.Left, frame.Size.X - 64.0f, 13, red);
         }
 
-        // Preset buttons
         for (int i = 0; i < _presetButtons.Count; i++)
         {
             Button pb = _presetButtons[i];
@@ -289,11 +281,10 @@ public partial class PrepOverlay : Control
             DrawRect(r, hover ? blue : pencil, false, hover ? 2.0f : 1.3f);
             if (font != null)
             {
-                DrawString(font, r.Position + new Vector2(0.0f, 22.0f), PresetLabels[i], HorizontalAlignment.Center, r.Size.X, 13, hover ? blue : ink);
+                DrawString(font, r.Position + new Vector2(0.0f, 23.0f), PresetLabels[i], HorizontalAlignment.Center, r.Size.X, 14, hover ? blue : ink);
             }
         }
 
-        // 15-card selection grid
         for (int i = 0; i < _cardButtons.Count && i < _catalog.Count; i++)
         {
             CardData card = _catalog[i];
@@ -311,23 +302,22 @@ public partial class PrepOverlay : Control
 
             if (font != null)
             {
-                DrawString(font, r.Position + new Vector2(10.0f, 22.0f), card.ShortTag, HorizontalAlignment.Left, -1.0f, 11, pencil);
-                DrawString(font, r.Position + new Vector2(142.0f, 22.0f), $"{card.ApCost} AP", HorizontalAlignment.Right, 94.0f, 13, selected ? card.AccentColor : pencil);
-                CardIconDrawer.DrawCardIcon(this, card, r.Position + new Vector2(22.0f, 46.0f), 20.0f, selected ? card.AccentColor : pencil, selected ? ink : pencil);
-                DrawString(font, r.Position + new Vector2(38.0f, 52.0f), card.DisplayName, HorizontalAlignment.Left, r.Size.X - 48.0f, 16, selected ? card.AccentColor : pencil);
-                DrawString(font, r.Position + new Vector2(10.0f, 80.0f), card.Description, HorizontalAlignment.Left, r.Size.X - 20.0f, 11, selected ? ink : pencil);
-                DrawString(font, r.Position + new Vector2(10.0f, 104.0f), selected ? "✓ 已編入牌組" : "點擊加入", HorizontalAlignment.Right, r.Size.X - 20.0f, 11, selected ? red : pencil);
+                DrawString(font, r.Position + new Vector2(12.0f, 22.0f), card.ShortTag, HorizontalAlignment.Left, -1.0f, 12, pencil);
+                DrawString(font, r.Position + new Vector2(190.0f, 22.0f), $"{card.ApCost} AP", HorizontalAlignment.Right, 98.0f, 14, selected ? card.AccentColor : pencil);
+                CardIconDrawer.DrawCardIcon(this, card, r.Position + new Vector2(24.0f, 48.0f), 22.0f, selected ? card.AccentColor : pencil, selected ? ink : pencil);
+                DrawString(font, r.Position + new Vector2(42.0f, 54.0f), card.DisplayName, HorizontalAlignment.Left, r.Size.X - 54.0f, 17, selected ? card.AccentColor : pencil);
+                DrawString(font, r.Position + new Vector2(12.0f, 82.0f), card.Description, HorizontalAlignment.Left, r.Size.X - 24.0f, 12, selected ? ink : pencil);
+                DrawString(font, r.Position + new Vector2(12.0f, 104.0f), selected ? "✓ 已編入起始牌" : "點擊加入", HorizontalAlignment.Right, r.Size.X - 24.0f, 12, selected ? red : pencil);
             }
         }
 
-        // Deploy button
         Rect2 depRect = new Rect2(_deployButton.Position, _deployButton.Size);
         bool depHover = _deployButton.IsHovered();
         DrawRect(depRect, new Color(blue.R, blue.G, blue.B, depHover ? 0.22f : 0.11f), true);
         DrawRect(depRect, blue, false, depHover ? 3.2f : 2.4f);
         if (font != null)
         {
-            DrawString(font, depRect.Position + new Vector2(0.0f, 40.0f), $"確認牌組（{_selectedIndices.Count} 張）並出擊第 1 站 →", HorizontalAlignment.Center, depRect.Size.X, 20, blue);
+            DrawString(font, depRect.Position + new Vector2(0.0f, 40.0f), $"確認起始牌（{_selectedIndices.Count} 張）並出擊第 1 站 →", HorizontalAlignment.Center, depRect.Size.X, 20, blue);
         }
     }
 }

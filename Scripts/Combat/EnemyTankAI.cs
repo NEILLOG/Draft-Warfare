@@ -55,6 +55,7 @@ public partial class EnemyTankAI : TankBase
     private TankBase? _target;
     private DestructibleTerrain? _terrain;
     private float _currentWind;
+    private bool _targetInSmoke;
 
     private float _stateTimer;
     private int _moveDir;
@@ -71,6 +72,21 @@ public partial class EnemyTankAI : TankBase
     public override void _Ready()
     {
         IsPlayerTeam = false;
+
+        // Enforce unmistakable Flat-Fire Assault vs High-Arc Mortar enemy roles!
+        if (Archetype == EnemyArchetype.LightRover)
+        {
+            ElevationMinDeg = -8.0f;
+            ElevationMaxDeg = 38.0f;
+            InitialElevationDeg = 16.0f;
+        }
+        else if (Archetype == EnemyArchetype.HeavyTurret)
+        {
+            ElevationMinDeg = 42.0f;
+            ElevationMaxDeg = 80.0f;
+            InitialElevationDeg = 58.0f;
+        }
+
         base._Ready();
     }
 
@@ -107,7 +123,7 @@ public partial class EnemyTankAI : TankBase
         QueueRedraw();
     }
 
-    public void BeginTurnAction(TankBase target, DestructibleTerrain terrain, float currentWind)
+    public void BeginTurnAction(TankBase target, DestructibleTerrain terrain, float currentWind, bool targetInSmoke = false)
     {
         if (IsDead || target.IsDead)
         {
@@ -118,6 +134,7 @@ public partial class EnemyTankAI : TankBase
         _target = target;
         _terrain = terrain;
         _currentWind = currentWind;
+        _targetInSmoke = targetInSmoke;
         _state = ActionState.PreMovePause;
         _stateTimer = 0.35f;
 
@@ -277,11 +294,20 @@ public partial class EnemyTankAI : TankBase
             ? SpeedErrorFraction * 1.75f
             : SpeedErrorFraction;
 
+        // Ink Smoke Screen severely disrupts enemy targeting: +2.45x power error & ±9° elevation scatter!
+        float angleScatter = 0.0f;
+        if (_targetInSmoke)
+        {
+            effError = Mathf.Clamp(effError * 2.45f, 0.24f, 0.38f);
+            angleScatter = (float)GD.RandRange(-9.5, 9.5);
+        }
+
         // Apply power error so enemy is threatening but not a perfect laser aimbot
         float errorMultiplier = (float)GD.RandRange(1.0 - effError, 1.0 + effError);
-        _plannedLaunchSpeed = Mathf.Clamp(solvedSpeed * errorMultiplier, Config.MinLaunchSpeed, Config.MaxLaunchSpeed);
+        float roverFlatBoost = Archetype == EnemyArchetype.LightRover && solvedAngle <= 26.0f ? 1.12f : 1.0f;
+        _plannedLaunchSpeed = Mathf.Clamp(solvedSpeed * roverFlatBoost * errorMultiplier, Config.MinLaunchSpeed, Config.MaxLaunchSpeed);
         _aimStartDeg = ElevationDeg;
-        _aimTargetDeg = Mathf.Clamp(solvedAngle, ElevationMinDeg, ElevationMaxDeg);
+        _aimTargetDeg = Mathf.Clamp(solvedAngle + angleScatter, ElevationMinDeg, ElevationMaxDeg);
         _stateTimer = 0.0f;
         _state = ActionState.Aiming;
         QueueRedraw();
@@ -335,9 +361,11 @@ public partial class EnemyTankAI : TankBase
     {
         float[] candidateAngles = Archetype switch
         {
-            EnemyArchetype.LightRover => new[] { 8.0f, 16.0f, 24.0f, 34.0f, 46.0f, 56.0f },
-            EnemyArchetype.HeavyTurret => new[] { 44.0f, 52.0f, 60.0f, 68.0f, 74.0f },
-            _ => new[] { 32.0f, 42.0f, 52.0f, 62.0f, 70.0f }
+            EnemyArchetype.LightRover => new[] { -4.0f, 4.0f, 12.0f, 20.0f, 28.0f, 36.0f },
+            EnemyArchetype.HeavyTurret => new[] { 46.0f, 54.0f, 62.0f, 70.0f, 76.0f },
+            _ => IsPhaseTwo
+                ? new[] { 16.0f, 30.0f, 48.0f, 60.0f, 70.0f }
+                : new[] { 42.0f, 52.0f, 62.0f, 70.0f }
         };
         float bestScore = float.MaxValue;
         float bestAngle = 48.0f;
@@ -453,21 +481,27 @@ public partial class EnemyTankAI : TankBase
             DrawLightRoverAccents();
         }
 
-        // Red telegraph indicator while enemy is taking its turn
+        // Red telegraph indicator while enemy is taking its turn, otherwise show archetype role tag!
         if (IsActing && !IsDead)
         {
             Font? font = FontPalette.MainFont;
             if (font != null)
             {
+                string actionTxt = _state == ActionState.Repositioning ? "移動中..." :
+                                   _targetInSmoke ? "☁ 煙霧干擾!" : "瞄準中!";
                 DrawString(
                     font,
-                    new Vector2(-42.0f, -58.0f),
-                    _state == ActionState.Repositioning ? "移動中..." : "瞄準中!",
+                    new Vector2(-46.0f, -58.0f),
+                    actionTxt,
                     HorizontalAlignment.Center,
-                    84.0f,
+                    92.0f,
                     14,
                     CorrectionRedColor);
             }
+        }
+        else
+        {
+            DrawArchetypeRoleTag();
         }
     }
 
@@ -583,18 +617,32 @@ public partial class EnemyTankAI : TankBase
             DrawLine(new Vector2(24.0f, -22.0f), new Vector2(-24.0f, 14.0f), CorrectionRedColor, 3.4f, true);
         }
 
-        // Red Phase-2 rage aura around Boss fortress
-        if (IsPhaseTwo && !IsDead)
+        DrawOverheadHpReadout(tint, stroke);
+    }
+
+    private void DrawArchetypeRoleTag()
+    {
+        if (IsDead)
         {
-            DrawArc(new Vector2(0.0f, -6.0f), 46.0f, Mathf.Pi * 0.95f, Mathf.Tau + 0.15f, 24, CorrectionRedColor, 2.4f, true);
-            Font? p2Font = FontPalette.MainFont;
-            if (p2Font != null)
-            {
-                DrawString(p2Font, new Vector2(-60.0f, -54.0f), "PHASE 2 · 三連加考!", HorizontalAlignment.Center, 120.0f, 12, CorrectionRedColor);
-            }
+            return;
         }
 
-        DrawOverheadHpReadout(tint, stroke);
+        Font? font = FontPalette.MainFont;
+        if (font == null)
+        {
+            return;
+        }
+
+        string tag = Archetype switch
+        {
+            EnemyArchetype.LightRover => "[平射突擊]",
+            EnemyArchetype.HeavyTurret => "[高拋迫擊]",
+            _ => IsPhaseTwo ? "[狂暴要塞]" : "[高拋要塞]"
+        };
+        Color paper = Config?.PaperBackgroundColor ?? Colors.White;
+        Vector2 pos = new Vector2(-46.0f, -53.0f);
+        DrawStringOutline(font, pos, tag, HorizontalAlignment.Center, 92.0f, 11, 3, paper);
+        DrawString(font, pos, tag, HorizontalAlignment.Center, 92.0f, 11, CorrectionRedColor);
     }
 
     private void DrawLightRoverAccents()

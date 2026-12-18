@@ -80,7 +80,7 @@ public partial class PlayerTankController : TankBase
     {
         if (IsHighArcAngle(elevationDeg))
         {
-            return VehicleKind == PlayerVehicleKind.ScoutMortar ? 0.62f : 0.78f;
+            return VehicleKind == PlayerVehicleKind.ScoutMortar ? 0.78f : 0.90f;
         }
         return 1.0f;
     }

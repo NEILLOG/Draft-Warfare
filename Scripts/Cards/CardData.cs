@@ -22,7 +22,8 @@ public enum CardSpecialEffect
     ClusterSplitFive = 9,
     PaperShield = 10,
     OverchargeAp = 11,
-    SquadRelay = 12
+    SquadRelay = 12,
+    SmokeScreen = 13
 }
 
 [GlobalClass]

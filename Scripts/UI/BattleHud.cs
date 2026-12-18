@@ -464,13 +464,9 @@ public partial class BattleHud : Control
             {
                 buffs.Add($"↑ 小隊標定 (+{Mathf.RoundToInt(_battleManager.CardResolver.NextShotDamageBonusRatio * 100.0f)}%)");
             }
-            if (_battleManager.IsRedPenShrinkActive)
+            if (_battleManager.PlayerSmokeTurnsRemaining > 0)
             {
-                buffs.Add("⚠ 紅筆收圈中 (請往中央推進!)");
-            }
-            else if (_battleManager.TurnNumber == BattleManager.ShrinkStartTurn - 1)
-            {
-                buffs.Add("⚠ 下回合啟動紅筆收圈!");
+                buffs.Add($"☁ 墨霧掩護（剩 {_battleManager.PlayerSmokeTurnsRemaining} 回合｜敵命中大降）");
             }
 
             if (buffs.Count > 0)

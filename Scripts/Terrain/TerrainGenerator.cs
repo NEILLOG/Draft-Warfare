@@ -10,13 +10,14 @@ public enum TerrainTemplateKind
 }
 
 /// <summary>
-/// Procedural draft-paper terrain mask generator supporting distinct tactical silhouettes
-/// and sculpted indestructible Bedrock foundations (M4) to prevent endless deep-pit stalemates.
+/// Procedural draft-paper terrain mask generator supporting distinct tactical silhouettes,
+/// seamless left/right off-screen hill extensions (for high-arc camera zoom-out),
+/// and hidden indestructible Bedrock foundations beneath watercolor topsoil.
 /// Pixel RGBA convention:
 ///   A = 255 -> solid terrain, A = 0 -> air
 ///   B = 255 -> destructible watercolor earth
 ///   B = 120 -> destructible Washi Tape bridge / parapet
-///   B = 40  -> indestructible sculpted graphite Bedrock
+///   B = 40  -> hidden indestructible Bedrock (rendered identically to watercolor earth)
 /// </summary>
 public static class TerrainGenerator
 {
@@ -26,158 +27,162 @@ public static class TerrainGenerator
 
     public static void GenerateStageMask(
         byte[] rgbaBuffer,
-        int width,
+        int totalWidth,
         int height,
-        TerrainTemplateKind template)
+        TerrainTemplateKind template,
+        int playableWidth = 1920,
+        int sideMarginPx = 0)
     {
         System.Array.Clear(rgbaBuffer, 0, rgbaBuffer.Length);
 
         switch (template)
         {
             case TerrainTemplateKind.TwinTowersBridge:
-                GenerateTwinTowersBridge(rgbaBuffer, width, height);
+                GenerateTwinTowersBridge(rgbaBuffer, totalWidth, height, playableWidth, sideMarginPx);
                 break;
 
             case TerrainTemplateKind.StepFortressChasm:
-                GenerateStepFortressChasm(rgbaBuffer, width, height);
+                GenerateStepFortressChasm(rgbaBuffer, totalWidth, height, playableWidth, sideMarginPx);
                 break;
 
             default:
-                GenerateValleyHighlands(rgbaBuffer, width, height);
+                GenerateValleyHighlands(rgbaBuffer, totalWidth, height, playableWidth, sideMarginPx);
                 break;
         }
     }
 
-    /// <summary>
-    /// Stage 1: Left/right highlands + central rolling valley resting on sculpted undulating Bedrock.
-    /// Surface soil can be dramatically cratered, while the underlying Bedrock prevents hopeless deep-corner pits.
-    /// </summary>
-    private static void GenerateValleyHighlands(byte[] buf, int width, int height)
+    private static void GenerateValleyHighlands(byte[] buf, int totalWidth, int height, int playableWidth, int sideMarginPx)
     {
-        for (int x = 24; x < width - 24; x++)
+        for (int x = 0; x < totalWidth; x++)
         {
-            float nx = x / (float)width;
+            float rawNx = (x - sideMarginPx) / (float)playableWidth;
+            float nx = Mathf.Clamp(rawNx, 0.0f, 1.0f);
+            float outerWave = rawNx < 0.0f
+                ? Mathf.Sin(rawNx * 7.5f) * 18.0f + Mathf.Abs(rawNx) * 35.0f
+                : (rawNx > 1.0f ? Mathf.Sin((rawNx - 1.0f) * 7.5f) * 18.0f + (rawNx - 1.0f) * 35.0f : 0.0f);
+
             float topY = 780.0f
                 - 210.0f * Gaussian(nx, 0.17f, 0.14f)
                 - 55.0f * Gaussian(nx, 0.34f, 0.085f)
                 - 68.0f * Gaussian(nx, 0.50f, 0.085f)
                 - 225.0f * Gaussian(nx, 0.82f, 0.145f)
-                + Mathf.Sin(nx * Mathf.Tau * 5.0f) * 9.0f
-                + Mathf.Cos(nx * Mathf.Tau * 11.0f + 0.7f) * 4.5f;
+                + Mathf.Sin(rawNx * Mathf.Tau * 5.0f) * 9.0f
+                + Mathf.Cos(rawNx * Mathf.Tau * 11.0f + 0.7f) * 4.5f
+                - outerWave;
 
-            // Gently undulating Bedrock spine beneath the watercolor topsoil (higher on flanks, gently dipped in center)
             float bedrockTopY = 895.0f
                 - 78.0f * Gaussian(nx, 0.16f, 0.16f)
                 - 40.0f * Gaussian(nx, 0.50f, 0.12f)
                 - 82.0f * Gaussian(nx, 0.84f, 0.16f)
-                + Mathf.Sin(nx * Mathf.Tau * 3.0f) * 12.0f;
+                + Mathf.Sin(rawNx * Mathf.Tau * 3.0f) * 12.0f;
 
-            float bottomY = 1020.0f;
+            float bottomY = height - 4.0f;
 
-            FillColumn(buf, width, height, x, topY, bedrockTopY + 8.0f, MaterialWatercolorEarth);
-            FillColumn(buf, width, height, x, bedrockTopY, bottomY, MaterialBedrock);
+            FillColumn(buf, totalWidth, height, x, topY, bedrockTopY + 8.0f, MaterialWatercolorEarth);
+            FillColumn(buf, totalWidth, height, x, bedrockTopY, bottomY, MaterialBedrock);
         }
     }
 
-    /// <summary>
-    /// Stage 2 (Elite): Twin steep highlands anchored on flank Bedrock with a destructible bridge over a central chasm
-    /// (designed pit still enables dramatic Flood Fill collapse & abyss kills!).
-    /// </summary>
-    private static void GenerateTwinTowersBridge(byte[] buf, int width, int height)
+    private static void GenerateTwinTowersBridge(byte[] buf, int totalWidth, int height, int playableWidth, int sideMarginPx)
     {
-        for (int x = 24; x < width - 24; x++)
+        for (int x = 0; x < totalWidth; x++)
         {
-            float nx = x / (float)width;
+            float rawNx = (x - sideMarginPx) / (float)playableWidth;
+            float nx = Mathf.Clamp(rawNx, 0.0f, 1.0f);
 
-            // Left plateau + sculpted flank bedrock
-            if (nx < 0.36f)
+            // Left plateau + seamless scenic extension off-screen left
+            if (rawNx < 0.36f)
             {
+                float extRise = rawNx < 0.0f ? Mathf.Abs(rawNx) * 32.0f + Mathf.Sin(rawNx * 6.0f) * 14.0f : 0.0f;
                 float topY = 560.0f
                     + 95.0f * SmoothStep(0.24f, 0.36f, nx)
-                    + Mathf.Sin(nx * Mathf.Tau * 6.0f) * 7.0f;
-                float bedrockTopY = 815.0f + 80.0f * SmoothStep(0.22f, 0.35f, nx) + Mathf.Sin(nx * Mathf.Tau * 4.0f) * 8.0f;
-                float bottomY = 1015.0f - 80.0f * SmoothStep(0.26f, 0.36f, nx);
+                    + Mathf.Sin(rawNx * Mathf.Tau * 6.0f) * 7.0f
+                    - extRise;
+                float bedrockTopY = 815.0f + 80.0f * SmoothStep(0.22f, 0.35f, nx) + Mathf.Sin(rawNx * Mathf.Tau * 4.0f) * 8.0f;
+                float bottomY = (height - 4.0f) - 80.0f * SmoothStep(0.26f, 0.36f, nx);
 
-                FillColumn(buf, width, height, x, topY, bottomY, MaterialWatercolorEarth);
-                if (nx < 0.30f)
+                FillColumn(buf, totalWidth, height, x, topY, bottomY, MaterialWatercolorEarth);
+                if (rawNx < 0.30f)
                 {
-                    FillColumn(buf, width, height, x, bedrockTopY, bottomY, MaterialBedrock);
+                    FillColumn(buf, totalWidth, height, x, bedrockTopY, bottomY, MaterialBedrock);
                 }
             }
 
-            // Right twin-tiered fortress cliff + flank bedrock
-            if (nx > 0.60f)
+            // Right fortress cliff + seamless scenic extension off-screen right
+            if (rawNx > 0.60f)
             {
+                float extRise = rawNx > 1.0f ? (rawNx - 1.0f) * 32.0f + Mathf.Cos((rawNx - 1.0f) * 6.0f) * 14.0f : 0.0f;
                 float topY = 545.0f
                     + 115.0f * (1.0f - SmoothStep(0.60f, 0.74f, nx))
                     - 42.0f * Gaussian(nx, 0.85f, 0.08f)
-                    + Mathf.Cos(nx * Mathf.Tau * 7.0f) * 7.0f;
-                float bedrockTopY = 810.0f + 85.0f * (1.0f - SmoothStep(0.65f, 0.78f, nx)) + Mathf.Cos(nx * Mathf.Tau * 4.0f) * 8.0f;
-                float bottomY = 1015.0f - 90.0f * (1.0f - SmoothStep(0.60f, 0.72f, nx));
+                    + Mathf.Cos(rawNx * Mathf.Tau * 7.0f) * 7.0f
+                    - extRise;
+                float bedrockTopY = 810.0f + 85.0f * (1.0f - SmoothStep(0.65f, 0.78f, nx)) + Mathf.Cos(rawNx * Mathf.Tau * 4.0f) * 8.0f;
+                float bottomY = (height - 4.0f) - 90.0f * (1.0f - SmoothStep(0.60f, 0.72f, nx));
 
-                FillColumn(buf, width, height, x, topY, bottomY, MaterialWatercolorEarth);
-                if (nx > 0.68f)
+                FillColumn(buf, totalWidth, height, x, topY, bottomY, MaterialWatercolorEarth);
+                if (rawNx > 0.68f)
                 {
-                    FillColumn(buf, width, height, x, bedrockTopY, bottomY, MaterialBedrock);
+                    FillColumn(buf, totalWidth, height, x, bedrockTopY, bottomY, MaterialBedrock);
                 }
             }
 
-            // Suspended central paper bridge (destructible earth/arch spanning the abyss)
-            if (nx >= 0.30f && nx <= 0.67f)
+            // Central destructible bridge over the chasm
+            if (rawNx >= 0.30f && rawNx <= 0.67f)
             {
-                float arch = 1.0f - Mathf.Pow((nx - 0.485f) / 0.19f, 2.0f);
+                float arch = 1.0f - Mathf.Pow((rawNx - 0.485f) / 0.19f, 2.0f);
                 float bridgeTop = 648.0f - 42.0f * Mathf.Max(0.0f, arch)
-                    - 72.0f * Gaussian(nx, 0.49f, 0.040f);
+                    - 72.0f * Gaussian(rawNx, 0.49f, 0.040f);
                 float bridgeBottom = 720.0f - 24.0f * Mathf.Max(0.0f, arch);
-                FillColumn(buf, width, height, x, bridgeTop, bridgeBottom, MaterialWatercolorEarth);
+                FillColumn(buf, totalWidth, height, x, bridgeTop, bridgeBottom, MaterialWatercolorEarth);
             }
         }
     }
 
-    /// <summary>
-    /// Stage 3 (Boss): Player terraced ridge + central assault causeway + elevated Boss bastion on Bedrock.
-    /// </summary>
-    private static void GenerateStepFortressChasm(byte[] buf, int width, int height)
+    private static void GenerateStepFortressChasm(byte[] buf, int totalWidth, int height, int playableWidth, int sideMarginPx)
     {
-        for (int x = 24; x < width - 24; x++)
+        for (int x = 0; x < totalWidth; x++)
         {
-            float nx = x / (float)width;
+            float rawNx = (x - sideMarginPx) / (float)playableWidth;
+            float nx = Mathf.Clamp(rawNx, 0.0f, 1.0f);
 
-            // Left terraced ridge with bedrock floor
-            if (nx < 0.39f)
+            // Left terraced ridge + seamless off-screen left extension
+            if (rawNx < 0.39f)
             {
+                float extRise = rawNx < 0.0f ? Mathf.Abs(rawNx) * 28.0f + Mathf.Sin(rawNx * 5.0f) * 14.0f : 0.0f;
                 float stepDrop = 65.0f * SmoothStep(0.24f, 0.28f, nx);
-                float topY = 575.0f + stepDrop + Mathf.Sin(nx * Mathf.Tau * 5.0f) * 6.0f;
+                float topY = 575.0f + stepDrop + Mathf.Sin(rawNx * Mathf.Tau * 5.0f) * 6.0f - extRise;
                 float bedrockTopY = 825.0f + 55.0f * SmoothStep(0.24f, 0.36f, nx);
-                float bottomY = 1018.0f - 90.0f * SmoothStep(0.31f, 0.39f, nx);
+                float bottomY = (height - 4.0f) - 90.0f * SmoothStep(0.31f, 0.39f, nx);
 
-                FillColumn(buf, width, height, x, topY, bottomY, MaterialWatercolorEarth);
-                if (nx < 0.33f)
+                FillColumn(buf, totalWidth, height, x, topY, bottomY, MaterialWatercolorEarth);
+                if (rawNx < 0.33f)
                 {
-                    FillColumn(buf, width, height, x, bedrockTopY, bottomY, MaterialBedrock);
+                    FillColumn(buf, totalWidth, height, x, bedrockTopY, bottomY, MaterialBedrock);
                 }
             }
 
-            // Central destructible arch island + low bedrock causeway beneath so rushers can cross!
-            if (nx >= 0.34f && nx <= 0.64f)
+            // Central destructible island
+            if (rawNx >= 0.34f && rawNx <= 0.64f)
             {
-                float topY = 700.0f - 52.0f * Gaussian(nx, 0.48f, 0.06f) + Mathf.Sin(nx * Mathf.Tau * 9.0f) * 5.0f;
-                float bottomY = 815.0f + 85.0f * Gaussian(nx, 0.48f, 0.055f);
-                FillColumn(buf, width, height, x, topY, bottomY, MaterialWatercolorEarth);
+                float topY = 700.0f - 52.0f * Gaussian(rawNx, 0.48f, 0.06f) + Mathf.Sin(rawNx * Mathf.Tau * 9.0f) * 5.0f;
+                float bottomY = 815.0f + 85.0f * Gaussian(rawNx, 0.48f, 0.055f);
+                FillColumn(buf, totalWidth, height, x, topY, bottomY, MaterialWatercolorEarth);
             }
 
-            // Right elevated Boss fortress plateau anchored on high bedrock
-            if (nx >= 0.59f)
+            // Right elevated Boss fortress + seamless off-screen right extension
+            if (rawNx >= 0.59f)
             {
+                float extRise = rawNx > 1.0f ? (rawNx - 1.0f) * 26.0f + Mathf.Cos((rawNx - 1.0f) * 5.0f) * 12.0f : 0.0f;
                 float bossTier = 105.0f * SmoothStep(0.70f, 0.75f, nx);
-                float topY = 635.0f - bossTier + Mathf.Cos(nx * Mathf.Tau * 6.0f) * 5.0f;
+                float topY = 635.0f - bossTier + Mathf.Cos(rawNx * Mathf.Tau * 6.0f) * 5.0f - extRise;
                 float bedrockTopY = 830.0f - 55.0f * SmoothStep(0.70f, 0.78f, nx);
-                float bottomY = 1015.0f - 60.0f * (1.0f - SmoothStep(0.59f, 0.69f, nx));
+                float bottomY = (height - 4.0f) - 60.0f * (1.0f - SmoothStep(0.59f, 0.69f, nx));
 
-                FillColumn(buf, width, height, x, topY, bottomY, MaterialWatercolorEarth);
-                if (nx > 0.65f)
+                FillColumn(buf, totalWidth, height, x, topY, bottomY, MaterialWatercolorEarth);
+                if (rawNx > 0.65f)
                 {
-                    FillColumn(buf, width, height, x, bedrockTopY, bottomY, MaterialBedrock);
+                    FillColumn(buf, totalWidth, height, x, bedrockTopY, bottomY, MaterialBedrock);
                 }
             }
         }
@@ -192,8 +197,8 @@ public static class TerrainGenerator
         float bottomY,
         byte materialCode)
     {
-        int yStart = Mathf.Clamp(Mathf.RoundToInt(topY), 150, height - 50);
-        int yEnd = Mathf.Clamp(Mathf.RoundToInt(bottomY), yStart + 10, height - 20);
+        int yStart = Mathf.Clamp(Mathf.RoundToInt(topY), 150, height - 40);
+        int yEnd = Mathf.Clamp(Mathf.RoundToInt(bottomY), yStart + 10, height - 2);
         int stride = width * 4;
 
         for (int y = yStart; y <= yEnd; y++)

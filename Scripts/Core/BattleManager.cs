@@ -95,14 +95,8 @@ public partial class BattleManager : Node2D
     private readonly List<EnemyTankAI> _enemies = new();
     private readonly Queue<EnemyTankAI> _enemyActionQueue = new();
 
-    // Anti-Stalemate Escalation (M4): Red-Pen Margin Shrink (Turn 5+) + Midfield Supply Crate (every 3 turns)
-    public const int ShrinkStartTurn = 5;
-    public bool IsRedPenShrinkActive => _redPenShrinkActive;
-    private bool _redPenShrinkActive;
-    private float _safeZoneMinX;
-    private float _safeZoneMaxX = 1920.0f;
-    private bool _hasSupplyCrate;
-    private Vector2 _supplyCrateWorldPos;
+    // Ink Smoke Screen support card state: reduces enemy targeting accuracy while > 0
+    public int PlayerSmokeTurnsRemaining { get; private set; }
 
     // Deferred second shot for DoubleNotes card
     private bool _hasPendingFollowUpShot;
@@ -236,8 +230,9 @@ public partial class BattleManager : Node2D
         _prepOverlay?.HideOverlay();
         _resultOverlay?.HideOverlay();
 
-        // Open Pre-Run Deck Preparation screen (M4) so player can tune starting cards before Station 1!
-        if (_prepOverlay != null && Run.CollectibleCardPool.Count > 0)
+        // Open curated Pre-Run Deck Preparation screen so player can tune starter cards before Station 1
+        List<CardData> starterPool = Run.GetStarterPrepCardPool();
+        if (_prepOverlay != null && starterPool.Count > 0)
         {
             Phase = BattlePhase.MapOrShop;
             foreach (PlayerTankController unit in _squad)
@@ -248,7 +243,7 @@ public partial class BattleManager : Node2D
             _trajectoryPreview.ClearPreview();
             _audioManager?.SetTreadMoving(false);
             EmitTurnStateChanged();
-            _prepOverlay.OpenPrep(Run.CollectibleCardPool);
+            _prepOverlay.OpenPrep(starterPool);
             return;
         }
 
@@ -581,40 +576,6 @@ public partial class BattleManager : Node2D
             }
         }
 
-        if (Phase == BattlePhase.PlayerTurn && _hasSupplyCrate)
-        {
-            // Keep crate grounded if soil below was blasted, and let advancing squad units pick it up!
-            float surfY = _terrain.GetSurfaceY(_supplyCrateWorldPos.X, Mathf.Max(0.0f, _supplyCrateWorldPos.Y - 30.0f));
-            if (surfY < (Config?.KillFloorY ?? 1140.0f))
-            {
-                _supplyCrateWorldPos.Y = surfY - 12.0f;
-            }
-            else
-            {
-                _hasSupplyCrate = false;
-            }
-
-            if (_hasSupplyCrate)
-            {
-                foreach (PlayerTankController unit in _squad)
-                {
-                    if (!unit.IsDead && unit.GlobalPosition.DistanceTo(_supplyCrateWorldPos) <= 58.0f)
-                    {
-                        _hasSupplyCrate = false;
-                        int healed = unit.Heal(20);
-                        unit.AddEmergencyFuel(125.0f);
-                        CurrentAp++;
-                        _audioManager?.PlayPaperStamp(isHeavyStamp: true);
-                        SpawnFloatingText(unit.GlobalPosition + new Vector2(0.0f, -58.0f), "★ 搶得中央補給!", FloatingTextStyle.PerfectHighArc, $"+1AP / +{healed}HP / +2.5格油");
-                        SyncBattlefieldZoneOverlay();
-                        SyncPlayerControlsAndNotify();
-                        PublishNotice($"{unit.UnitName} 搶下中央空投補給箱（+1 AP、+20 HP、+2.5 格油量）！");
-                        break;
-                    }
-                }
-            }
-        }
-
         if (Phase == BattlePhase.ProjectileInFlight)
         {
             if (_activeProjectiles > 0 || _hasPendingFollowUpShot || _pendingDrillBlasts.Count > 0 || _terrain.HasActiveFallingChunks)
@@ -645,6 +606,10 @@ public partial class BattleManager : Node2D
         }
 
         UpdateTreadAudioState();
+        if (PlayerSmokeTurnsRemaining > 0)
+        {
+            SyncSmokeCloudOverlay();
+        }
 
         PlayerTankController active = PlayerTank;
         if (Phase == BattlePhase.PlayerTurn && !active.IsDead && active.CanFireNow)
@@ -784,12 +749,8 @@ public partial class BattleManager : Node2D
 
         _terrain.ResetTerrain(Run.GetCurrentTerrainVariant());
 
-        // Reset anti-stalemate Red-Pen Shrink & Midfield Supply Crate for fresh encounter
-        _redPenShrinkActive = false;
-        _safeZoneMinX = 0.0f;
-        _safeZoneMaxX = Config?.TerrainWidth ?? 1920.0f;
-        _hasSupplyCrate = false;
-        SyncBattlefieldZoneOverlay();
+        PlayerSmokeTurnsRemaining = 0;
+        SyncSmokeCloudOverlay();
 
         // Restore squad HP, fuel, relic modifiers, and positions
         ApplyRelicModifiersToSquad();
@@ -962,71 +923,32 @@ public partial class BattleManager : Node2D
         }
 
         EnsureLivingSquadUnitSelected();
-        AdvanceAntiStalemateMechanics();
-        if (CheckWinLose())
+        if (TurnNumber > 1 && PlayerSmokeTurnsRemaining > 0)
         {
-            return;
+            PlayerSmokeTurnsRemaining--;
         }
+        SyncSmokeCloudOverlay();
         SyncPlayerControlsAndNotify();
         PublishNotice($"{Run.GetCurrentStageTitle()} · 第 {TurnNumber} 回合（{CurrentAp} AP，風速 {FormatWindText(CurrentWind)}）");
     }
 
-    private void AdvanceAntiStalemateMechanics()
+    private void SyncSmokeCloudOverlay()
     {
-        float arenaW = Config?.TerrainWidth ?? 1920.0f;
-
-        // 1. Midfield Supply Crate drops every 3 turns (Turn 3, 6, 9...) to reward advancing forward!
-        if (TurnNumber % 3 == 0 && !_hasSupplyCrate)
+        if (PlayerSmokeTurnsRemaining <= 0)
         {
-            float crateX = (float)GD.RandRange(820.0, 1100.0);
-            float crateY = _terrain.GetSurfaceY(crateX) - 12.0f;
-            if (crateY < (Config?.KillFloorY ?? 1140.0f) - 40.0f)
-            {
-                _hasSupplyCrate = true;
-                _supplyCrateWorldPos = new Vector2(crateX, crateY);
-                SpawnFloatingText(_supplyCrateWorldPos + new Vector2(0.0f, -40.0f), "★ 中央空投補給!", FloatingTextStyle.HighArc);
-            }
+            _trajectoryPreview.UpdateSmokeCloudOverlay(false);
+            return;
         }
 
-        // 2. Red-Pen Margin Shrink begins on Turn 5 to eliminate endless corner stalemates!
-        if (TurnNumber >= ShrinkStartTurn)
+        var positions = new List<Vector2>(_squad.Count);
+        foreach (PlayerTankController unit in _squad)
         {
-            _redPenShrinkActive = true;
-            float margin = Mathf.Min(680.0f, 160.0f + (TurnNumber - ShrinkStartTurn) * 125.0f);
-            _safeZoneMinX = margin;
-            _safeZoneMaxX = Mathf.Max(arenaW * 0.5f + 220.0f, arenaW - margin);
-
-            // Apply -15 HP Red-Pen Deduction to ANY tank (player or enemy) still camping outside safe margin!
-            foreach (PlayerTankController unit in _squad)
+            if (!unit.IsDead)
             {
-                if (!unit.IsDead && (unit.GlobalPosition.X < _safeZoneMinX || unit.GlobalPosition.X > _safeZoneMaxX))
-                {
-                    unit.TakeDamage(15, "SHRINK", "紅筆越界 -15!");
-                    SpawnFloatingText(unit.GlobalPosition + new Vector2(0.0f, -54.0f), "-15", FloatingTextStyle.FallDamage, "紅筆收圈扣分!");
-                }
-            }
-
-            foreach (EnemyTankAI enemy in _enemies)
-            {
-                if (!enemy.IsDead && (enemy.GlobalPosition.X < _safeZoneMinX || enemy.GlobalPosition.X > _safeZoneMaxX))
-                {
-                    enemy.TakeDamage(15, "SHRINK", "紅筆越界 -15!");
-                    SpawnFloatingText(enemy.GlobalPosition + new Vector2(0.0f, -54.0f), "-15", FloatingTextStyle.FallDamage, "紅筆收圈扣分!");
-                }
+                positions.Add(unit.GlobalPosition);
             }
         }
-
-        SyncBattlefieldZoneOverlay();
-    }
-
-    private void SyncBattlefieldZoneOverlay()
-    {
-        _trajectoryPreview.UpdateBattlefieldZoneOverlay(
-            _redPenShrinkActive,
-            _safeZoneMinX,
-            _safeZoneMaxX,
-            _hasSupplyCrate,
-            _supplyCrateWorldPos);
+        _trajectoryPreview.UpdateSmokeCloudOverlay(positions.Count > 0, positions);
     }
 
     private void HandleImmediateCommandEffect(CardSpecialEffect effect, CardData? card)
@@ -1081,6 +1003,14 @@ public partial class BattleManager : Node2D
             case CardSpecialEffect.SquadRelay:
                 _audioManager?.PlayPaperStamp(isHeavyStamp: true);
                 SpawnFloatingText(active.GlobalPosition + new Vector2(0.0f, -52.0f), "小隊增傷!", FloatingTextStyle.HighArc);
+                break;
+
+            case CardSpecialEffect.SmokeScreen:
+                int smokeTurns = card?.IsUpgraded == true ? 3 : 2;
+                PlayerSmokeTurnsRemaining = Mathf.Max(PlayerSmokeTurnsRemaining, smokeTurns);
+                _audioManager?.PlayPaperStamp(isHeavyStamp: true);
+                SyncSmokeCloudOverlay();
+                SpawnFloatingText(active.GlobalPosition + new Vector2(0.0f, -56.0f), $"☁ 墨霧掩護 {smokeTurns} 回合!", FloatingTextStyle.HighArc, "敵軍命中大降!");
                 break;
 
             case CardSpecialEffect.WindNeedle:
@@ -1518,7 +1448,7 @@ public partial class BattleManager : Node2D
                     return;
                 }
 
-                nextEnemy.BeginTurnAction(target, _terrain, CurrentWind);
+                nextEnemy.BeginTurnAction(target, _terrain, CurrentWind, targetInSmoke: PlayerSmokeTurnsRemaining > 0);
                 return;
             }
         }

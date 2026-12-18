@@ -170,6 +170,17 @@ public static class CardIconDrawer
                 c.DrawColoredPolygon(weight, accent);
                 break;
 
+            case "ink_smoke_screen":
+                // Swirling charcoal ink smoke puffs
+                Color puffFill = new Color(accent.R, accent.G, accent.B, 0.35f);
+                c.DrawCircle(center + new Vector2(-r * 0.38f, r * 0.18f), r * 0.42f, puffFill);
+                c.DrawCircle(center + new Vector2(r * 0.05f, -r * 0.16f), r * 0.52f, puffFill);
+                c.DrawCircle(center + new Vector2(r * 0.44f, r * 0.22f), r * 0.38f, puffFill);
+                c.DrawArc(center + new Vector2(-r * 0.38f, r * 0.18f), r * 0.42f, 0.0f, Mathf.Tau, 12, ink, 1.6f, true);
+                c.DrawArc(center + new Vector2(r * 0.05f, -r * 0.16f), r * 0.52f, 0.0f, Mathf.Tau, 14, ink, 1.6f, true);
+                c.DrawArc(center + new Vector2(r * 0.44f, r * 0.22f), r * 0.38f, 0.0f, Mathf.Tau, 12, ink, 1.6f, true);
+                break;
+
             default:
                 c.DrawArc(center, r * 0.6f, 0.0f, Mathf.Tau, 12, accent, 2.0f, true);
                 break;

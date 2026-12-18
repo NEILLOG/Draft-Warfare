@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="CardData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Cards/CardData.cs" id="1_card_data"]
+
+[resource]
+script = ExtResource("1_card_data")
+CardId = "ink_smoke_screen"
+DisplayName = "墨霧煙幕彈"
+ShortTag = "降敵命中"
+Description = "展開2回合墨霧｜敵方命中率大幅下降"
+Kind = 1
+ApCost = 1
+BaseDamage = 0
+BlastRadius = 0.0
+WindScale = 1.0
+GravityScale = 1.0
+MaxUsesPerTurn = 1
+SpecialEffect = 13
+IsDefaultWeapon = false
+ShopPrice = 50
+AccentColor = Color(0.32, 0.34, 0.38, 1)

@@ -24,7 +24,8 @@ public partial class DestructibleTerrain : Node2D
 
     [Export] public GameConfig? Config { get; set; }
     [Export] public int CollisionDownscale { get; set; } = 4;
-    [Export] public int CollisionChunkCount { get; set; } = 4;
+    [Export] public int CollisionChunkCount { get; set; } = 6;
+    [Export] public int SideMarginPx { get; set; } = 680;
     [Export] public float PolygonEpsilon { get; set; } = 1.25f;
     [Export] public float MinPolygonAreaPx { get; set; } = 48.0f;
     [Export] public int MinFallingIslandCells { get; set; } = 14;
@@ -35,6 +36,7 @@ public partial class DestructibleTerrain : Node2D
     private List<CollisionPolygon2D>[] _chunkPolygons = Array.Empty<List<CollisionPolygon2D>>();
     private bool[] _dirtyChunks = Array.Empty<bool>();
 
+    private int _playableWidth = 1920;
     private int _width = 1920;
     private int _height = 1080;
     private int _bitmapWidth;
@@ -63,8 +65,13 @@ public partial class DestructibleTerrain : Node2D
     public override void _Ready()
     {
         Config ??= GameConfig.CreateDefault();
-        _width = Mathf.Max(64, Config.TerrainWidth);
+        _playableWidth = Mathf.Max(64, Config.TerrainWidth);
+        SideMarginPx = Mathf.Max(0, SideMarginPx);
+        _width = _playableWidth + SideMarginPx * 2;
         _height = Mathf.Max(64, Config.TerrainHeight);
+        // Offset node left by SideMarginPx so world X=[0..1920] stays exact while hills extend seamlessly off-screen!
+        Position = new Vector2(-SideMarginPx, 0.0f);
+
         CollisionDownscale = Mathf.Clamp(CollisionDownscale, 1, 8);
         CollisionChunkCount = Mathf.Clamp(CollisionChunkCount, 1, 8);
         _bitmapWidth = Mathf.CeilToInt((float)_width / CollisionDownscale);
@@ -105,7 +112,7 @@ public partial class DestructibleTerrain : Node2D
         }
 
         TerrainTemplateKind template = (TerrainTemplateKind)Mathf.Clamp(stageVariant, 0, 2);
-        TerrainGenerator.GenerateStageMask(_rgbaBuffer, _width, _height, template);
+        TerrainGenerator.GenerateStageMask(_rgbaBuffer, _width, _height, template, _playableWidth, SideMarginPx);
         SyncFullCollisionBitMapFromBuffer();
 
         _maskImage = Image.CreateFromData(_width, _height, false, Image.Format.Rgba8, _rgbaBuffer);

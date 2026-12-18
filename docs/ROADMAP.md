@@ -18,8 +18,9 @@
 | **Polish #2** | 二輪試玩與 UI/手感精修 | 紙膠帶不卡車修復、量角器放大懸空數據、格線移動條、風速增強、槍口火焰、橡皮擦 3 段延遲爆破 | ✅ 已完成 | 2026-12-16 | `f459489`, `5369d86` |
 | **Alpha M2** | 草稿紙物理與視覺爽感升級（`A2-01`～`A2-04`） | 鏡頭追彈＋高拋拉遠、3 套地形模板、4 分塊碰撞＋BFS 孤島崩塌、卡牌手繪圖示與字型系統 | ✅ 已完成 | 2026-12-16 | `cf0e20e` |
 | **Beta M3** | 小隊、經濟、地圖與雙階段 Boss（`B1`～`B4`） | 2 車編隊切換、油箱與 3 射線懸吊、16 張卡池與紅筆 `+` 強化、5 站分支地圖、商店／維修站、2 階段 Boss、本地存檔 | ✅ 已完成 | 2026-12-16 | `4beb391` |
-| **Beta M4** | P0 試玩深度重構與戰術三角（`M4-01`～`M4-06`） | 雙車明確差異化（SV-01 平射衝鋒 vs SV-02 高拋抗風）、10 格高對比蓄力條、結束回合快捷鍵、起伏基岩＋紅筆收圈＋中央補給箱、紙膠帶鋪橋/掩體、開局前牌組整備頁 | ✅ 已完成 | 2026-12-17 | 見本表下方 |
-| **Release** | 正式版美術替換、外部支援卡與上架準備 | 正式手繪美術與牌池 UI 重製、主砲換彈改裝、狀態卡與外部支援卡、Apple 公證與 Steam Demo 上線 | ⏳ 待排程 | — | 見 [`TODO.md`](./TODO.md) |
+| **Beta M4** | P0 試玩深度重構與戰術三角（`M4-01`～`M4-06`） | 雙車明確差異化（SV-01 平射衝鋒 vs SV-02 高拋迫擊）、10 格高對比蓄力條、結束回合快捷鍵、起伏基岩、紙膠帶鋪橋/掩體、開局前整備頁 | ✅ 已完成 | 2026-12-17 | `6894b9b` |
+| **Beta M4.1** | 試玩二輪收斂與支援新卡（`M4-07`～`M4-11`） | 移除紅筆收圈與中央空投、平滑高拋落區＋恢復強風 `58.0`、隱藏基岩外觀、左右延伸 `680px` 場地消斷層、精簡 9 卡整備池、新增《墨霧煙幕彈》＋敵軍平射/高拋分工、拆分 `docs/todo/` 與 `drafts/`＋`AGENT.md` | ✅ 已完成 | 2026-12-18 | 見本表下方 |
+| **Release** | 正式版美術替換、主砲改裝、外部支援卡與上架準備 | 正式手繪美術與牌池 UI 重製、主砲換彈、狀態／外部支援卡、現代裝甲／草稿迷霧、Apple 公證與 Steam Demo | ⏳ 待排程 | — | 見 [`TODO.md`](./TODO.md) 與 [`drafts/`](../drafts/README.md) |
 
 ---
 
@@ -55,8 +56,8 @@
 | :--- | :--- | :--- | :---: | :---: |
 | **A2-01** | 鏡頭動態追蹤砲彈、高拋自動拉遠（`0.70x`）與平滑回正 | 升級 `CameraRig.cs`、擴展 `3840×2700` 方格紙 | ✅ 已完成 | 2026-12-16 |
 | **A2-02** | 3 套草稿地形模板生成器 ＋ 紙膠帶雙材質 Shader | `TerrainGenerator.cs`、升級 `watercolor_terrain.gdshader` | ✅ 已完成 | 2026-12-16 |
-| **A2-03** | 4 區分塊碰撞重建（Chunking）＋ BFS Flood Fill 孤島崩塌剛體 | 升級 `DestructibleTerrain.cs`、`FallingTerrainChunk.cs` | ✅ 已完成 | 2026-12-16 |
-| **A2-04** | 跨平台手寫字型回退系統、卡牌手繪圖示與旋轉履帶輪 | `FontPalette.cs`、`CardIconDrawer.cs`、升級 `TankBase.cs` | ✅ 已完成 | 2026-12-16 |
+| **A2-03** | **4 區分塊碰撞重建（Chunking）＋ BFS 孤島崩塌剛體**<br>▸ **實際做了什麼**：將原本每次爆炸都要整張地圖重算碰撞框的作法，拆成 4（現已擴為 6）個水平區塊，只重算被炸到的那塊，大爆炸也能維持 60 FPS；另外每次炸坑後會用 BFS 演算法掃描「已跟地面斷開的浮空土塊」，把它直接裁成一個會受重力掉落、砸地碎裂的實體剛體（`FallingTerrainChunk`），例如把橋炸斷時整段孤島會掉下去！ | 升級 `DestructibleTerrain.cs`、`FallingTerrainChunk.cs` | ✅ 已完成 | 2026-12-16 |
+| **A2-04** | **跨平台字型回退系統、卡牌程式手繪圖示與旋轉履帶輪**<br>▸ **實際做了什麼**：① 寫了 `FontPalette.cs` 自動偵測 Win/macOS 內建手寫／中文字型並預留 `Assets/Fonts/` 正式字型掛載點（**尚未放入外部商用字型檔**）；② 寫了 `CardIconDrawer.cs` 用程式線條幫全部 17 張卡各畫了專屬小圖示；③ 讓坦克底部車輪隨移動距離動態旋轉輪輻。**註：這階段屬於「程式繪製質感升級」，正式手繪美術貼圖與牌池版面重製已列入 [`docs/todo/art_and_ui.md`](./todo/art_and_ui.md)。** | `FontPalette.cs`、`CardIconDrawer.cs`、升級 `TankBase.cs` | ✅ 已完成 | 2026-12-16 |
 
 ---
 
@@ -64,7 +65,7 @@
 
 | 票號 | 任務內容 | 實際交付產出 | 狀態 | 完工日期 |
 | :--- | :--- | :--- | :---: | :---: |
-| **B1** | 2 車編隊切換（SV-01／SV-02）、持久油箱與緊急加油、3 射線坡度貼合與阻尼懸吊 | `ScoutTank.tscn`、升級 `TankBase.cs` / `PlayerTankController.cs` / `BattleHud.cs` | ✅ 已完成 | 2026-12-16 |
+| **B1** | **2 車編隊切換（SV-01／SV-02）、持久油箱與緊急加油、三射線坡度貼合與阻尼懸吊**<br>▸ **「阻尼懸吊」實際做了什麼**：在 `TankBase.UpdateThreeRaySuspension()` 中，每幀從坦克底盤左、右兩側向下發射物理射線量測地面高度差，用 `Atan2` 平滑計算斜坡傾角讓車身跟著山坡傾斜（最多 `±26°`），再用彈簧阻尼物理公式（剛性 `190`、阻尼 `16`）驅動車身上下回彈——所以戰車從高處落地或開砲產生後座力時，車體會像真的有避震器一樣往下壓一下再彈回來（頭頂血條與量角器則保持水平不跟著歪斜）。 | `ScoutTank.tscn`、升級 `TankBase.cs` / `PlayerTankController.cs` / `BattleHud.cs` | ✅ 已完成 | 2026-12-16 |
 | **B2** | 卡池擴充至 16 張 ＋ 紅筆批改 `+` 卡牌強化與立可白刪卡 | 6 份新增 `Resources/Cards/*.tres`、升級 `CardData.cs` / `DeckManager.cs` / `CardEffectResolver.cs` | ✅ 已完成 | 2026-12-16 |
 | **B3** | 5 站分支路線地圖、紅筆商店、草稿維修站與 2 階段 Boss | `MapOverlay.cs/.tscn`、`ShopOverlay.cs/.tscn`、升級 `RunManager.cs` / `EnemyTankAI.cs` | ✅ 已完成 | 2026-12-16 |
 | **B4** | 本地存檔與生涯戰績統計（`user://draft_warfare_profile.json`） | `SaveManager.cs`、整合至 `MapOverlay` / `ResultOverlay` | ✅ 已完成 | 2026-12-16 |
@@ -79,13 +80,23 @@
 | **M4-02** | 雙車實質差異化與三角克制（SV-01 `-12°~52°` 平射衝鋒＋近距破甲 vs SV-02 `28°~84°` 高拋抗風迫擊；敵軍 AI 角色分工） | `PlayerTankController.cs`, `PlayerTank.tscn`, `ScoutTank.tscn`, `Projectile.cs`, `EnemyTankAI.cs` | ✅ 已完成 | 2026-12-17 |
 | **M4-03** | 高對比 10 格刻度蓄力條（暖白紙底＋上次紅刻痕）＋高拋預計落區紅圈提示 | `PlayerTankController.cs`, `TrajectoryPreview.cs`, `GameConfig.tres` | ✅ 已完成 | 2026-12-17 |
 | **M4-04** | 紙膠帶工程捲改版（平瞄鋪 210px 前方衝鋒橋／高瞄築前方掩體牆＋回血） | `DestructibleTerrain.cs`, `BattleManager.cs`, `WashiTapeRepair.tres` | ✅ 已完成 | 2026-12-17 |
-| **M4-05** | 結束回合快捷鍵（`E`/`Enter`）＋防拖沓機制（第 5 回合老師紅筆收圈＋每 3 回合中央空投補給箱） | `BattleManager.cs`, `TrajectoryPreview.cs`, `BattleHud.cs` | ✅ 已完成 | 2026-12-17 |
-| **M4-06** | 開局前「出擊整備頁」（15 卡自由編組 6～10 張起始牌組＋4 套一鍵流派預設） | `PrepOverlay.cs`, `PrepOverlay.tscn`, `RunManager.cs`, `BattleScene.tscn` | ✅ 已完成 | 2026-12-17 |
+| **M4-05** | 結束回合快捷鍵（`E`/`Enter`）~~＋防拖沓收圈與中央補給箱~~（收圈與中央補給箱已於 M4.1 依試玩回饋移除重評） | `BattleManager.cs`, `BattleHud.cs` | ✅ 已完成 | 2026-12-17 |
+| **M4-06** | 開局前「出擊整備頁」（於 M4.1 精簡為 9 張基礎整備池挑 5～7 張） | `PrepOverlay.cs`, `PrepOverlay.tscn`, `RunManager.cs`, `BattleScene.tscn` | ✅ 已完成 | 2026-12-17 |
+
+---
+
+### 階段 4.1（Beta M4.1）：試玩收斂、墨霧煙幕彈與文件架構重整（✅ 已完成｜2026-12-18）
+
+| 票號 | 任務內容 | 實際交付產出 | 狀態 | 完工日期 |
+| :--- | :--- | :--- | :---: | :---: |
+| **M4-07** | 移除「老師紅筆收圈」與「中央空投補給箱」；隱藏基岩外觀使底層無縫融入水彩土地 | `BattleManager.cs`, `TrajectoryPreview.cs`, `watercolor_terrain.gdshader` | ✅ 已完成 | 2026-12-18 |
+| **M4-08** | 場地左右各延伸 `680 px` 景觀山丘（總寬 `3280 px`），消除高拋 Zoom Out 時兩旁斷層 | `DestructibleTerrain.cs`, `TerrainGenerator.cs` | ✅ 已完成 | 2026-12-18 |
+| **M4-09** | 高拋預計落區紅圈改為平滑阻尼跟隨，並調回強風影響（`WindAccelFactor = 58.0`） | `TrajectoryPreview.cs`, `GameConfig.tres`, `PlayerTankController.cs` | ✅ 已完成 | 2026-12-18 |
+| **M4-10** | 精簡開局整備池為 9 張基礎卡；新增支援卡《墨霧煙幕彈》＋敵軍 AI 煙霧失準系統＋敵軍平射／高拋分工強化 | `InkSmokeScreen.tres`, `PrepOverlay.cs`, `EnemyTankAI.cs`, `BattleManager.cs`, `RunManager.cs` | ✅ 已完成 | 2026-12-18 |
+| **M4-11** | 建立 `drafts/` 獨立企劃草案區、拆分 `docs/todo/*.md` 並建總索引、新增 `AGENT.md` 歸檔規範 | `AGENT.md`, `drafts/*.md`, `docs/TODO.md`, `docs/todo/*.md` | ✅ 已完成 | 2026-12-18 |
 
 ---
 
 ### 階段 5（Release）以後：待排程項目（⏳ 待辦）
 
-以下 P1 / P2 項目整理於 [`docs/TODO.md`](./TODO.md)，待確認優先順序後排程施工：
-- **構築與戰術擴張（P1）**：常駐主砲換彈系統（破風／大口徑／商店增強）、增益／減益狀態卡（癱瘓履帶／引擎增強）、外部支援卡（空投物資／空軍調動／延遲 2 回合空軍砲轟／空投阻礙物／工兵緩補與築工事）。
-- **美術與長遠擴充（P2）**：牌池／卡牌 UI 視覺正式重製、真正具結構感的吊橋與特色地貌、坦克受傷黑煙戰損演出、自動化無人小砲台、Apple Developer 簽章公證與 Steam Next Fest Demo 上線。
+所有待辦已依領域拆分為獨立檔案，請從 [`docs/TODO.md`](./TODO.md) 總索引與 [`drafts/README.md`](../drafts/README.md) 進入檢視。
