@@ -50,12 +50,15 @@ res://
 │   ├── grid_paper_bg.gdshader       # L0 程序化米白方格紙底圖
 │   └── watercolor_terrain.gdshader  # L2 遮罩挖洞 + 自動黑墨描邊 + 水彩暈邊 + 紙膠帶紋理
 ├── Scripts/
-│   ├── Core/                # GameConfig, BallisticMath, BattleManager, RunManager, SaveManager, AudioManager
-│   ├── Cards/               # CardData, DeckManager, CardEffectResolver, RelicData, RelicManager
+│   ├── Core/                # GameConfig, BallisticMath, BattleManager, RunFlowCoordinator, EnemyTurnCoordinator, ProjectileCombatController, RunManager, RunEconomyState, SaveManager, AudioManager
+│   ├── Cards/               # CardData, ICardDefinition, DeckPile, DeckManager, CardEffectResolverCore, CardEffectResolver, RelicData, RelicManager
 │   ├── Combat/              # TankBase, PlayerTankController, EnemyTankAI, Projectile, TrajectoryPreview
 │   ├── Terrain/             # DestructibleTerrain, TerrainGenerator, FallingTerrainChunk
-│   └── UI/                  # BattleHud, CameraRig, FontPalette, CardIconDrawer, MapOverlay, ShopOverlay, RewardOverlay, ResultOverlay
-├── docs/                    # SPEC.md, ROADMAP.md, TODO.md（專案整體規劃與規格）
+│   └── UI/                  # BattleHud, CameraRig, FontPalette, CardIconDrawer, PrepOverlay, MapOverlay, ShopOverlay, RewardOverlay, ResultOverlay
+├── Tests/                   # DraftWarfare.Tests（純 C# xUnit 單元測試，已從主 .csproj 與匯出排除）
+├── .github/workflows/       # ci.yml（push/PR 自動 dotnet build + dotnet test + 跨平台靜態檢核）
+├── docs/                    # SPEC.md, ROADMAP.md, TODO.md, todo/*.md（專案整體規劃與規格）
+├── drafts/                  # 未實作之中長期大型企劃草案（含 README.md 索引）
 ├── overview/                # GAME_OVERVIEW.md（純「已實作」現況盤點）
 └── poc/                     # 3 週原型歷史紀錄、打包腳本與盲測文件
 ```

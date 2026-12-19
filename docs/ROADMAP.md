@@ -19,7 +19,8 @@
 | **Alpha M2** | 草稿紙物理與視覺爽感升級（`A2-01`～`A2-04`） | 鏡頭追彈＋高拋拉遠、3 套地形模板、4 分塊碰撞＋BFS 孤島崩塌、卡牌手繪圖示與字型系統 | ✅ 已完成 | 2026-12-16 | `cf0e20e` |
 | **Beta M3** | 小隊、經濟、地圖與雙階段 Boss（`B1`～`B4`） | 2 車編隊切換、油箱與 3 射線懸吊、16 張卡池與紅筆 `+` 強化、5 站分支地圖、商店／維修站、2 階段 Boss、本地存檔 | ✅ 已完成 | 2026-12-16 | `4beb391` |
 | **Beta M4** | P0 試玩深度重構與戰術三角（`M4-01`～`M4-06`） | 雙車明確差異化（SV-01 平射衝鋒 vs SV-02 高拋迫擊）、10 格高對比蓄力條、結束回合快捷鍵、起伏基岩、紙膠帶鋪橋/掩體、開局前整備頁 | ✅ 已完成 | 2026-12-17 | `6894b9b` |
-| **Beta M4.1** | 試玩二輪收斂與支援新卡（`M4-07`～`M4-11`） | 移除紅筆收圈與中央空投、平滑高拋落區＋恢復強風 `58.0`、隱藏基岩外觀、左右延伸 `680px` 場地消斷層、精簡 9 卡整備池、新增《墨霧煙幕彈》＋敵軍平射/高拋分工、拆分 `docs/todo/` 與 `drafts/`＋`AGENT.md` | ✅ 已完成 | 2026-12-18 | 見本表下方 |
+| **Beta M4.1** | 試玩收斂、墨霧煙幕彈與文件重整（`M4-07`～`M4-12`） | 移除收圈與中央空投、隱藏基岩、左右延伸場地、平滑落區＋強風回歸、《墨霧煙幕彈》、角度記憶、`drafts/`＋分類 TODO＋`AGENT.md` | ✅ 已完成 | 2026-12-19 | `8eb80f4`, `6c057d0` |
+| **Refactor & CI** | 工程重構、GitHub CI 與核心單元測試（`R1`～`R3`） | 拆解 `BattleManager` 為 3 大協調器（`1,862 → 1,076` 行）、建立 `.github/workflows/ci.yml` 自動編譯＋測試、補齊彈道／牌組／卡牌／經濟 xUnit 單元測試 | ✅ 已完成 | 2026-12-19 | 見本表下方 |
 | **Release** | 正式版美術替換、主砲改裝、外部支援卡與上架準備 | 正式手繪美術與牌池 UI 重製、主砲換彈、狀態／外部支援卡、現代裝甲／草稿迷霧、Apple 公證與 Steam Demo | ⏳ 待排程 | — | 見 [`TODO.md`](./TODO.md) 與 [`drafts/`](../drafts/README.md) |
 
 ---
@@ -95,6 +96,16 @@
 | **M4-10** | 精簡開局整備池為 9 張基礎卡；新增支援卡《墨霧煙幕彈》＋敵軍 AI 煙霧失準系統＋敵軍平射／高拋分工強化 | `InkSmokeScreen.tres`, `PrepOverlay.cs`, `EnemyTankAI.cs`, `BattleManager.cs`, `RunManager.cs` | ✅ 已完成 | 2026-12-18 |
 | **M4-11** | 建立 `drafts/` 獨立企劃草案區、拆分 `docs/todo/*.md` 並建總索引、新增 `AGENT.md` 歸檔規範 | `AGENT.md`, `drafts/*.md`, `docs/TODO.md`, `docs/todo/*.md` | ✅ 已完成 | 2026-12-18 |
 | **M4-12** | **角度記憶（2B 鉛筆漸隱虛線）**＋歸檔卡牌設計鐵則與敵方壓力討論紀要 | `PlayerTankController.cs`, `drafts/combat_design_principles.md`, `docs/todo/*.md` | ✅ 已完成 | 2026-12-19 |
+
+---
+
+### 階段 4.2（Refactor & CI）：核心架構瘦身、CI 與純邏輯測試（✅ 已完成｜2026-12-19）
+
+| 票號 | 任務內容 | 實際交付產出 | 狀態 | 完工日期 |
+| :--- | :--- | :--- | :---: | :---: |
+| **R1** | 建立 GitHub Actions CI（自動 `dotnet build` ＋ `dotnet test` ＋ 跨平台靜態紅線檢核）並於 `.csproj` / `export_presets.cfg` 隔離測試目錄 | `.github/workflows/ci.yml`, `DraftWarfare.csproj`, `DraftWarfare.sln`, `export_presets.cfg` | ✅ 已完成 | 2026-12-19 |
+| **R2** | 零改動 `.tscn` 拆解 `BattleManager`（`1,862 → 1,076` 行）為 `RunFlowCoordinator`、`EnemyTurnCoordinator`、`ProjectileCombatController` | `Scripts/Core/RunFlowCoordinator.cs`, `EnemyTurnCoordinator.cs`, `ProjectileCombatController.cs`, `BattleManager.cs` | ✅ 已完成 | 2026-12-19 |
+| **R3** | 抽出零 Godot 原生依賴之純邏輯核心（`DeckPile<T>`、`ICardDefinition`、`CardEffectResolverCore<T>`、`RunEconomyState`）並建立 xUnit 測試專案 | `Tests/DraftWarfare.Tests/*.cs`（彈道／牌組／方案 A 卡牌／經濟與墜落傷害測試） | ✅ 已完成 | 2026-12-19 |
 
 ---
 

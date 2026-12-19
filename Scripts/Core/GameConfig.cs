@@ -62,12 +62,7 @@ public partial class GameConfig : Resource
 
     public int CalculateFallDamage(float fallDistancePx)
     {
-        if (fallDistancePx <= FallDamageThresholdPx)
-        {
-            return 0;
-        }
-
-        return Mathf.RoundToInt((fallDistancePx - FallDamageThresholdPx) * FallDamagePerPx);
+        return RunEconomyState.CalculateFallDamage(fallDistancePx, FallDamageThresholdPx, FallDamagePerPx);
     }
 
     public static GameConfig CreateDefault() => new();

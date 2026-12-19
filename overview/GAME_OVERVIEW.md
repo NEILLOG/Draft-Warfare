@@ -194,11 +194,13 @@ Draft-Warfare/
 │   └── UI/               # BattleHud, RewardOverlay, MapOverlay, ShopOverlay, ResultOverlay, FloatingText
 ├── Shaders/              # grid_paper_bg.gdshader, watercolor_terrain.gdshader
 ├── Scripts/
-│   ├── Core/             # GameConfig, BallisticMath, BattleManager, RunManager, AudioManager, FontPalette, SaveManager
-│   ├── Cards/            # CardData, DeckManager, RelicData, RelicManager, CardEffectResolver
+│   ├── Core/             # GameConfig, BallisticMath, BattleManager, RunFlowCoordinator, EnemyTurnCoordinator, ProjectileCombatController, RunManager, RunEconomyState, AudioManager, FontPalette, SaveManager
+│   ├── Cards/            # CardData, ICardDefinition, DeckPile, DeckManager, RelicData, RelicManager, CardEffectResolverCore, CardEffectResolver
 │   ├── Combat/           # TankBase, PlayerTankController, EnemyTankAI, Projectile, TrajectoryPreview, ExplosionParticles
 │   ├── Terrain/          # DestructibleTerrain, TerrainGenerator, FallingTerrainChunk
-│   └── UI/               # BattleHud, RewardOverlay, MapOverlay, ShopOverlay, ResultOverlay, FloatingText, CameraRig, CardIconDrawer
+│   └── UI/               # BattleHud, PrepOverlay, RewardOverlay, MapOverlay, ShopOverlay, ResultOverlay, FloatingText, CameraRig, CardIconDrawer
+├── Tests/                # DraftWarfare.Tests（純 C# xUnit 單元測試：彈道／牌組／卡牌／經濟）
+├── .github/workflows/    # ci.yml（自動編譯＋單元測試＋跨平台靜態檢查）
 ├── overview/
 │   └── GAME_OVERVIEW.md  # 本文件（以目前實作為準的成品總覽）
 ├── AGENT.md              # Agent 開發與文件歸檔最高規範

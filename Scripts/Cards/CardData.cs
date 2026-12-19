@@ -27,7 +27,7 @@ public enum CardSpecialEffect
 }
 
 [GlobalClass]
-public partial class CardData : Resource
+public partial class CardData : Resource, ICardDefinition
 {
     [Export] public string CardId { get; set; } = string.Empty;
     [Export] public string DisplayName { get; set; } = string.Empty;

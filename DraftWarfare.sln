@@ -4,6 +4,8 @@ VisualStudioVersion = 17.0.31903.59
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DraftWarfare", "DraftWarfare.csproj", "{7F6B8D21-9A43-4C5A-8B72-4E6D2F1C9A01}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DraftWarfare.Tests", "Tests\DraftWarfare.Tests\DraftWarfare.Tests.csproj", "{A3D49E12-6C15-4B8A-9F21-7D5E8B3A1C44}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -17,5 +19,7 @@ Global
 		{7F6B8D21-9A43-4C5A-8B72-4E6D2F1C9A01}.ExportDebug|Any CPU.Build.0 = ExportDebug|Any CPU
 		{7F6B8D21-9A43-4C5A-8B72-4E6D2F1C9A01}.ExportRelease|Any CPU.ActiveCfg = ExportRelease|Any CPU
 		{7F6B8D21-9A43-4C5A-8B72-4E6D2F1C9A01}.ExportRelease|Any CPU.Build.0 = ExportRelease|Any CPU
+		{A3D49E12-6C15-4B8A-9F21-7D5E8B3A1C44}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{A3D49E12-6C15-4B8A-9F21-7D5E8B3A1C44}.Debug|Any CPU.Build.0 = Debug|Any CPU
 	EndGlobalSection
 EndGlobal

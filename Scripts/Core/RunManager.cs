@@ -72,15 +72,16 @@ public sealed class RunManager
     public DeckManager Deck { get; } = new();
     public RelicManager Relics { get; } = new();
     public SaveManager Save { get; } = new();
+    public RunEconomyState Economy { get; } = new();
 
     public int CurrentColumn { get; private set; }
     public MapNodeInfo? ActiveNode { get; private set; }
     public IReadOnlyList<MapNodeInfo> MapNodes => _mapNodes;
 
     public int TotalTurnsInRun { get; set; }
-    public int Coins { get; private set; }
-    public int[] SquadCarriedHp { get; } = { 100, 75 };
-    public int[] SquadMaxHp { get; } = { 100, 75 };
+    public int Coins => Economy.Coins;
+    public int[] SquadCarriedHp => Economy.SquadCarriedHp;
+    public int[] SquadMaxHp => Economy.SquadMaxHp;
 
     public CardData? PermanentMainCannon { get; private set; }
     public IReadOnlyList<CardData> CollectibleCardPool => _collectibleCardPool;
@@ -189,12 +190,7 @@ public sealed class RunManager
         CurrentColumn = 0;
         ActiveNode = null;
         TotalTurnsInRun = 0;
-        Coins = 35;
-
-        SquadMaxHp[0] = sv01MaxHp;
-        SquadMaxHp[1] = sv02MaxHp;
-        SquadCarriedHp[0] = sv01MaxHp;
-        SquadCarriedHp[1] = sv02MaxHp;
+        Economy.ResetForNewRun(sv01MaxHp, sv02MaxHp);
 
         Relics.Clear();
         BuildBranchingMap();
@@ -225,40 +221,11 @@ public sealed class RunManager
         Save.RecordRunStarted();
     }
 
-    public void AddCoins(int amount)
-    {
-        if (amount > 0)
-        {
-            Coins += amount;
-        }
-    }
+    public void AddCoins(int amount) => Economy.AddCoins(amount);
 
-    public bool TrySpendCoins(int amount)
-    {
-        if (amount <= 0)
-        {
-            return true;
-        }
+    public bool TrySpendCoins(int amount) => Economy.TrySpendCoins(amount);
 
-        if (Coins < amount)
-        {
-            return false;
-        }
-
-        Coins -= amount;
-        return true;
-    }
-
-    public void HealLivingSquad(int amount)
-    {
-        for (int i = 0; i < SquadCarriedHp.Length; i++)
-        {
-            if (SquadCarriedHp[i] > 0)
-            {
-                SquadCarriedHp[i] = Mathf.Min(SquadMaxHp[i], SquadCarriedHp[i] + amount);
-            }
-        }
-    }
+    public void HealLivingSquad(int amount) => Economy.HealLivingSquad(amount);
 
     public void SelectNode(MapNodeInfo node)
     {
@@ -305,15 +272,7 @@ public sealed class RunManager
         return ActiveNode?.TerrainVariant ?? 0;
     }
 
-    public int GetClearCoinReward()
-    {
-        return ActiveNode?.Kind switch
-        {
-            MapNodeKind.EliteBattle => 55,
-            MapNodeKind.BossBattle => 90,
-            _ => 35
-        };
-    }
+    public int GetClearCoinReward() => RunEconomyState.GetClearCoinReward(ActiveNode?.Kind);
 
     public IReadOnlyList<EnemySpawnSpec> GetCurrentNodeEnemySpecs()
     {

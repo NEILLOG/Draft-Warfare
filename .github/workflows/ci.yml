@@ -1,0 +1,83 @@
+name: Draft Warfare CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-and-test:
+    name: Build Godot C# & Run Pure-Logic Unit Tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Build Godot C# project (DraftWarfare.csproj)
+        run: dotnet build DraftWarfare.csproj --configuration Debug
+
+      - name: Run pure-logic xUnit tests (DraftWarfare.Tests)
+        run: dotnet test Tests/DraftWarfare.Tests/DraftWarfare.Tests.csproj --configuration Debug --verbosity normal
+
+      - name: Verify cross-platform static red lines (res:// case, load_steps, LF, partial classes)
+        run: |
+          python3 - <<'PY'
+          import glob, os, re, sys
+
+          errors = []
+          all_files = (
+              glob.glob("Scripts/**/*.cs", recursive=True)
+              + glob.glob("Scenes/**/*.tscn", recursive=True)
+              + glob.glob("Resources/**/*.tres", recursive=True)
+              + glob.glob("Shaders/**/*.gdshader", recursive=True)
+          )
+          existing = set()
+          for root, _, files in os.walk("."):
+              if ".git" in root or "Tests" in root:
+                  continue
+              for f in files:
+                  existing.add(os.path.normpath(os.path.join(root, f)).replace("\\", "/"))
+
+          for f in all_files:
+              txt = open(f, encoding="utf-8").read()
+              if "\r\n" in txt:
+                  errors.append(f"CRLF line ending found in {f}")
+              for m in re.finditer(r"res://([A-Za-z0-9_./-]+)", txt):
+                  rel = m.group(1)
+                  if rel not in existing and "Assets/Fonts/" not in rel:
+                      errors.append(f"Missing res:// target '{rel}' referenced in {f}")
+
+          for f in glob.glob("Scenes/**/*.tscn", recursive=True):
+              txt = open(f, encoding="utf-8").read()
+              m = re.search(r"load_steps=(\d+)", txt)
+              ext = len(re.findall(r"^\[ext_resource ", txt, re.M))
+              sub = len(re.findall(r"^\[sub_resource ", txt, re.M))
+              if m and int(m.group(1)) != ext + sub + 1:
+                  errors.append(f"Wrong load_steps in {f}: {m.group(1)} != {ext + sub + 1}")
+
+          for f in glob.glob("Scripts/**/*.cs", recursive=True):
+              txt = open(f, encoding="utf-8").read()
+              base = os.path.splitext(os.path.basename(f))[0]
+              for m in re.finditer(r"class\s+(\w+)\s*:\s*(Node|Node2D|Control|CharacterBody2D|Area2D|Camera2D|Resource|CanvasLayer|TankBase)\b", txt):
+                  cls = m.group(1)
+                  line = txt[:m.start()].splitlines()[-1] if txt[:m.start()] else ""
+                  if "partial" not in line:
+                      errors.append(f"Missing partial modifier on {cls} in {f}")
+                  if cls != base:
+                      errors.append(f"Godot class {cls} does not match filename {base} in {f}")
+
+          if errors:
+              print("STATIC CHECK FAILED:")
+              for e in errors:
+                  print("  -", e)
+              sys.exit(1)
+
+          print(f"ALL STATIC RED LINES PASSED ({len(all_files)} files checked).")
+          PY
