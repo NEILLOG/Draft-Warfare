@@ -26,3 +26,4 @@
 - 現代裝甲攻防與 6 張戰術卡：[`drafts/modern_armor_and_cards.md`](../drafts/modern_armor_and_cards.md)
 - 半動態戰線沙盤與補給站：[`drafts/dynamic_frontline_map.md`](../drafts/dynamic_frontline_map.md)
 - 多戰役劇本、破局與 DLC 規範：[`drafts/campaign_and_dlc_spec.md`](../drafts/campaign_and_dlc_spec.md)
+- 戰鬥設計原則與敵方壓力討論紀要：[`drafts/combat_design_principles.md`](../drafts/combat_design_principles.md)

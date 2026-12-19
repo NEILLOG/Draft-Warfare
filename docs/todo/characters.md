@@ -7,6 +7,7 @@
 - [ ] **戰損「癱瘓（Wrecked）」狀態**：載具歸零改為癱瘓而非永久蒸發，可於戰地補給站花墨水焊接救援歸隊（見 [`drafts/dynamic_frontline_map.md`](../../drafts/dynamic_frontline_map.md)）。
 
 ## 敵軍兵種擴充
+- [ ] **重裝敵軍「每回合再生護盾」特性**：防止玩家單純靠邊緣擦傷龜縮磨血，逼迫集中 AP 打出直擊爆發（見 [`drafts/combat_design_principles.md`](../../drafts/combat_design_principles.md)）。
 - [ ] **正面厚裝甲重坦與頂棚格柵菁英**：搭配現代裝甲規則（平射減傷 50%、車頂加裝防攻頂鐵絲網頂棚），詳見 [`drafts/modern_armor_and_cards.md`](../../drafts/modern_armor_and_cards.md)。
 - [ ] **內建狀態卡的敵方特化兵種**：讓部分敵軍自帶《癱瘓履帶》或《引擎增強》技能，增加戰術博弈。
 - [ ] **三大戰役專屬多部位 Boss**：

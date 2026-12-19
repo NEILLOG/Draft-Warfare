@@ -606,14 +606,49 @@ public partial class PlayerTankController : TankBase
             }
         }
 
-        // 2B Pencil Notch for previous shot elevation
-        if (HasLastShot && LastShotFacing == FacingDirection)
+        // Angle Memory (2B Pencil Dashed Ray): keeps a delicate fading graphite guideline
+        // showing the exact previous launch angle, brightening gently when barrel realigns (±1°)
+        if (HasLastShot)
         {
-            Vector2 lastDir = BallisticMath.ComputeFireDirection(LastShotAngleDeg, FacingDirection);
-            Vector2 notchInner = pivot + lastDir * (radius - 14.0f);
-            Vector2 notchOuter = pivot + lastDir * (radius + 14.0f);
-            DrawLine(notchInner, notchOuter, PencilGrayColor, 3.0f, true);
-            DrawCircle(pivot + lastDir * (radius + 15.5f), 4.0f, PencilGrayColor);
+            Vector2 lastDir = BallisticMath.ComputeFireDirection(LastShotAngleDeg, LastShotFacing);
+            bool sameFacing = LastShotFacing == FacingDirection;
+            bool alignedToLast = sameFacing && Mathf.Abs(ElevationDeg - LastShotAngleDeg) <= 1.1f;
+
+            float rayStart = BarrelLength + 8.0f;
+            float rayEnd = radius + 126.0f;
+            const float dashLen = 8.5f;
+            const float gapLen = 7.0f;
+
+            for (float d = rayStart; d < rayEnd; d += dashLen + gapLen)
+            {
+                float dEnd = Mathf.Min(d + dashLen, rayEnd);
+                float t = Mathf.Clamp((d - rayStart) / (rayEnd - rayStart), 0.0f, 1.0f);
+                float baseAlpha = alignedToLast ? 0.62f : (sameFacing ? 0.42f : 0.18f);
+                float segAlpha = Mathf.Lerp(baseAlpha, baseAlpha * 0.18f, t);
+                Color rayColor = alignedToLast
+                    ? new Color(PrimaryInkColor.R, PrimaryInkColor.G, PrimaryInkColor.B, segAlpha)
+                    : new Color(PencilGrayColor.R, PencilGrayColor.G, PencilGrayColor.B, segAlpha);
+                DrawLine(pivot + lastDir * d, pivot + lastDir * dEnd, rayColor, alignedToLast ? 2.0f : 1.5f, true);
+            }
+
+            if (sameFacing)
+            {
+                // Crisp 2B pencil notch on the protractor rim
+                Vector2 notchInner = pivot + lastDir * (radius - 12.0f);
+                Vector2 notchOuter = pivot + lastDir * (radius + 14.0f);
+                Color notchCol = alignedToLast ? PrimaryInkColor : PencilGrayColor;
+                DrawLine(notchInner, notchOuter, notchCol, 2.8f, true);
+                DrawCircle(pivot + lastDir * (radius + 15.5f), 3.6f, notchCol);
+
+                // Subtle inline angle tag near ray tip when barrel moved away from previous angle
+                if (font != null && Mathf.Abs(ElevationDeg - LastShotAngleDeg) >= 7.0f)
+                {
+                    Vector2 tipLabelPos = pivot + lastDir * (radius + 78.0f) + new Vector2(FacingDirection >= 0 ? 6.0f : -62.0f, 4.0f);
+                    string tipTxt = $"{Mathf.RoundToInt(LastShotAngleDeg)}°";
+                    DrawStringOutline(font, tipLabelPos, tipTxt, HorizontalAlignment.Left, -1.0f, 12, 3, paperHalo);
+                    DrawString(font, tipLabelPos, tipTxt, HorizontalAlignment.Left, -1.0f, 12, new Color(PencilGrayColor.R, PencilGrayColor.G, PencilGrayColor.B, 0.78f));
+                }
+            }
         }
 
         // Floating last-shot calibration readout perched cleanly right beside the protractor (in grid units!)

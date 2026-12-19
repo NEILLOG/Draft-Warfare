@@ -94,6 +94,7 @@
 | **M4-09** | 高拋預計落區紅圈改為平滑阻尼跟隨，並調回強風影響（`WindAccelFactor = 58.0`） | `TrajectoryPreview.cs`, `GameConfig.tres`, `PlayerTankController.cs` | ✅ 已完成 | 2026-12-18 |
 | **M4-10** | 精簡開局整備池為 9 張基礎卡；新增支援卡《墨霧煙幕彈》＋敵軍 AI 煙霧失準系統＋敵軍平射／高拋分工強化 | `InkSmokeScreen.tres`, `PrepOverlay.cs`, `EnemyTankAI.cs`, `BattleManager.cs`, `RunManager.cs` | ✅ 已完成 | 2026-12-18 |
 | **M4-11** | 建立 `drafts/` 獨立企劃草案區、拆分 `docs/todo/*.md` 並建總索引、新增 `AGENT.md` 歸檔規範 | `AGENT.md`, `drafts/*.md`, `docs/TODO.md`, `docs/todo/*.md` | ✅ 已完成 | 2026-12-18 |
+| **M4-12** | **角度記憶（2B 鉛筆漸隱虛線）**＋歸檔卡牌設計鐵則與敵方壓力討論紀要 | `PlayerTankController.cs`, `drafts/combat_design_principles.md`, `docs/todo/*.md` | ✅ 已完成 | 2026-12-19 |
 
 ---
 

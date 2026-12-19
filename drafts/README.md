@@ -13,6 +13,7 @@
 | [`modern_armor_and_cards.md`](./modern_armor_and_cards.md) | 戰鬥機制與卡池 | 現代裝甲攻防（正面厚甲 50% 減傷 × 攻頂暴擊 × 頂棚格柵）與 6 張現代戰術擴充卡 | 📝 草案 |
 | [`dynamic_frontline_map.md`](./dynamic_frontline_map.md) | 遊戲大局與經濟 | 半動態戰線沙盤（10~14 據點、天數推進、包圍切斷、限時救援）與戰後／補給站整備流程 | 📝 草案 |
 | [`campaign_and_dlc_spec.md`](./campaign_and_dlc_spec.md) | 戰役劇本與 DLC | 多戰役筆記本選單（三大戰役劇本）、斬首破局／敗北條件、跨戰役軍火庫與 `CampaignData` DLC 架構 | 📝 草案 |
+| [`combat_design_principles.md`](./combat_design_principles.md) | 戰鬥設計原則與紀要 | 卡牌設計鐵則（放大技術而非無腦連打）、敵方再生護盾構想、已推翻之彈道收斂盲點與暫緩之明牌預警評估 | 📌 原則 / 紀錄 |
 
 ---
 
